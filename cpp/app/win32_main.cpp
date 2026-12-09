@@ -183,6 +183,7 @@ HWND g_image_button = nullptr;
 HWND g_float_button = nullptr;
 HWND g_float_tooltip = nullptr;
 bool g_float_button_uses_icon = false;
+bool g_gdiplus_ready = false;
 HWND g_result_edit = nullptr;
 HWND g_source_language_combo = nullptr;
 HWND g_target_language_combo = nullptr;
@@ -2582,83 +2583,20 @@ void refresh_tray_icon() {
     }
 }
 
-// Обе всплывающие кнопки (у курсора и плавающая) рисуют иконку ярлыка
-// с рабочего стола: PNG, с запасными вариантами app.ico и тема.
-std::wstring find_selection_icon_path() {
-    std::wstring path = find_asset_file(L"icon.png");
-    if (path.empty()) {
-        path = find_app_icon_path();
-    }
-    if (path.empty()) {
-        path = find_theme_icon_path();
-    }
-    return path;
-}
-
-// Готовит 40?40 premultiplied-DIB из переданного файла иконки для
-// UpdateLayeredWindow. Возвращает true, если иконка загружена.
-// Прозрачность исходника сохраняется, но пустым пикселям ставится
-// минимальная альфа: окно ловит мышь всей площадью, а выглядит точно
-// как картинка на рабочем столе.
-bool compose_icon_bitmap(
-    const std::wstring& path,
-    HBITMAP* out_bitmap) {
+// Обе всплывающие кнопки (у курсора и плавающая) рисуют ту же иконку, что
+// ярлык на рабочем столе: встроенный в EXE ресурс, затем app.ico из assets.
+// Рисуется GDI (LoadImageW + DrawIconEx), минуя декод PNG через GDI+,
+// чтобы не зависеть от PNG-кодека на машинах сборки/пользователя.
+bool compose_app_icon_bitmap(HBITMAP* out_bitmap) {
     *out_bitmap = nullptr;
-    if (path.empty()) {
-        sel_log("compose: иконка не найдена");
+    const HICON icon = load_window_icon(kSelectionIconSize);
+    if (!icon) {
+        sel_log("compose: иконка приложения не загружена");
         return false;
     }
-    std::unique_ptr<Gdiplus::Bitmap> source(
-        Gdiplus::Bitmap::FromFile(path.c_str()));
-    if (!source || source->GetLastStatus() != Gdiplus::Ok) {
-        sel_log("compose: Bitmap::FromFile не удался");
-        return false;
-    }
-    std::unique_ptr<Gdiplus::Bitmap> target(
-        new Gdiplus::Bitmap(
-            kSelectionIconSize,
-            kSelectionIconSize,
-            PixelFormat32bppPARGB));
-    if (!target || target->GetLastStatus() != Gdiplus::Ok) {
-        return false;
-    }
-    Gdiplus::Graphics graphics(target.get());
-    if (graphics.GetLastStatus() != Gdiplus::Ok) {
-        return false;
-    }
-    graphics.SetInterpolationMode(
-        Gdiplus::InterpolationModeHighQualityBicubic);
-    graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
-    graphics.DrawImage(
-        source.get(),
-        Gdiplus::Rect(0, 0, kSelectionIconSize, kSelectionIconSize),
-        0,
-        0,
-        source->GetWidth(),
-        source->GetHeight(),
-        Gdiplus::UnitPixel);
-    Gdiplus::Rect lock_rect(0, 0, kSelectionIconSize, kSelectionIconSize);
-    Gdiplus::BitmapData data{};
-    if (target->LockBits(
-            &lock_rect,
-            Gdiplus::ImageLockModeRead | Gdiplus::ImageLockModeWrite,
-            PixelFormat32bppPARGB,
-            &data) != Gdiplus::Ok) {
-        return false;
-    }
-    auto* floor_pixels = static_cast<std::uint32_t*>(data.Scan0);
-    for (int y = 0; y < static_cast<int>(data.Height); ++y) {
-        for (int x = 0; x < static_cast<int>(data.Width); ++x) {
-            std::uint32_t& argb = floor_pixels[y * (data.Stride / 4) + x];
-            if (((argb >> 24) & 0xFF) < 2) {
-                // Невидимая, но «кликами ловящая» подложка.
-                argb = 0x01000000U;
-            }
-        }
-    }
-
     HDC screen = GetDC(nullptr);
     HDC memory = CreateCompatibleDC(screen);
+    ReleaseDC(nullptr, screen);
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     info.bmiHeader.biWidth = kSelectionIconSize;
@@ -2667,62 +2605,54 @@ bool compose_icon_bitmap(
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
     void* bits = nullptr;
-    HBITMAP bitmap = CreateDIBSection(
-        memory,
-        &info,
-        DIB_RGB_COLORS,
-        &bits,
-        nullptr,
-        0);
-    bool copied = false;
-    if (bitmap && bits) {
-        for (int y = 0; y < kSelectionIconSize; ++y) {
-            const auto* src = static_cast<const std::uint8_t*>(data.Scan0) +
-                y * data.Stride;
-            auto* dst = static_cast<std::uint8_t*>(bits) +
-                y * kSelectionIconSize * 4;
-            memcpy(dst, src, static_cast<std::size_t>(
-                kSelectionIconSize) * 4);
-        }
-        copied = true;
-    }
-    DeleteDC(memory);
-    ReleaseDC(nullptr, screen);
-    target->UnlockBits(&data);
-    if (!copied) {
+    HBITMAP bitmap =
+        CreateDIBSection(memory, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap || !bits) {
         if (bitmap) {
             DeleteObject(bitmap);
         }
+        DeleteDC(memory);
+        DestroyIcon(icon);
         return false;
     }
-    // Диагностика: дамп скомпонованной иконки в %TEMP%.
-    wchar_t dump_flag[8]{};
-    if (GetEnvironmentVariableW(
-            L"OT_DUMP_BUTTON",
-            dump_flag,
-            static_cast<DWORD>(std::size(dump_flag))) > 0) {
-        CLSID png_clsid{};
-        if (CLSIDFromString(
-                L"{557CF406-1A04-11D3-9A73-0000F81EF32E}",
-                &png_clsid) == S_OK) {
-            wchar_t temp_dir[MAX_PATH]{};
-            GetTempPathW(MAX_PATH, temp_dir);
-            std::wstring dump = std::wstring(temp_dir) + L"fxbutton.png";
-            target->Save(dump.c_str(), &png_clsid, nullptr);
+    // Прозрачная подложка, затем иконка поверх. Пустым пикселям ниже придёт
+    // минимальная альфа — клики по всей площади 40×40 попадают в окно.
+    const std::size_t pixels_total =
+        static_cast<std::size_t>(kSelectionIconSize) *
+        static_cast<std::size_t>(kSelectionIconSize);
+    memset(bits, 0, pixels_total * 4);
+    const HGDIOBJ old = SelectObject(memory, bitmap);
+    DrawIconEx(
+        memory,
+        0,
+        0,
+        icon,
+        kSelectionIconSize,
+        kSelectionIconSize,
+        0,
+        nullptr,
+        DI_IMAGE | DI_MASK);
+    auto* pixel_words = static_cast<std::uint32_t*>(bits);
+    for (std::size_t i = 0; i < pixels_total; ++i) {
+        if (((pixel_words[i] >> 24) & 0xFF) < 2) {
+            pixel_words[i] = 0x01000000U;
         }
     }
+    SelectObject(memory, old);
+    DeleteDC(memory);
+    DestroyIcon(icon);
     *out_bitmap = bitmap;
     return true;
 }
 
 // Кнопка у курсора: иконка с рабочего стола.
 bool compose_selection_icon_bitmap(HBITMAP* out_bitmap) {
-    return compose_icon_bitmap(find_selection_icon_path(), out_bitmap);
+    return compose_app_icon_bitmap(out_bitmap);
 }
 
 // Плавающая кнопка: та же десктопная иконка.
 bool compose_float_button_icon_bitmap(HBITMAP* out_bitmap) {
-    return compose_selection_icon_bitmap(out_bitmap);
+    return compose_app_icon_bitmap(out_bitmap);
 }
 
 // Показывает иконку как layered-окно в точке (x, y).
@@ -10219,6 +10149,20 @@ int run_smoke_loop(HWND window) {
     if (!IsWindow(g_float_button)) {
         return 1;
     }
+    HBITMAP icon_probe = nullptr;
+    bool probe_ok = compose_float_button_icon_bitmap(&icon_probe);
+    std::fprintf(stderr, "SMOKE-PROBE gdiplus_ready=%d compose=%s\n",
+                 g_gdiplus_ready ? 1 : 0, probe_ok ? "ok" : "FAIL");
+    if (!probe_ok) {
+        return 1;
+    }
+    if (icon_probe) {
+        DeleteObject(icon_probe);
+        icon_probe = nullptr;
+    }
+    if (!g_float_button_uses_icon) {
+        return 1;
+    }
     show_float_button(false);
     if (IsWindow(g_float_button)) {
         return 1;
@@ -10908,6 +10852,7 @@ int WINAPI wWinMain(
     const bool gdiplus_ready =
         Gdiplus::GdiplusStartup(&gdiplus_token, &gdiplus_input, nullptr) ==
         Gdiplus::Ok;
+    g_gdiplus_ready = gdiplus_ready;
     if (command_has_flag(command_line, L"--smoke-popup") ||
         command_has_flag(GetCommandLineW(), L"--smoke-popup")) {
         const int result = run_popup_smoke_loop(window);
