@@ -2026,6 +2026,25 @@ int main() {
         require(
             parse_version("v1.0") == parse_version("1.0.0"),
             "1.0 и 1.0.0 совпадают");
+        // 1.0-rc1: предрелизная цепочка должна честно считаться «той же версией».
+        require(
+            parse_version("v1.0-rc1") == parse_version("1.0-rc1"),
+            "v1.0-rc1 и 1.0-rc1 совпадают");
+        require(
+            !version_is_newer("1.0-rc1", "1.0-rc1"),
+            "та же rc-версия не новее");
+        require(
+            !version_is_newer("v1.0-rc1", "1.0-rc1"),
+            "v-префикс rc не новее");
+        require(
+            version_is_newer("1.0-rc1", "0.1009-beta"),
+            "1.0-rc1 новее 0.1009-beta");
+        require(
+            !version_is_newer("1.0-beta", "1.0-rc1"),
+            "1.0-beta не новее 1.0-rc1");
+        require(
+            version_is_newer("1.0", "1.0-rc1"),
+            "релиз 1.0 новее 1.0-rc1");
         GithubRelease release;
         release.tag = "v1.0.0";
         release.assets = {
