@@ -1,6 +1,6 @@
 ﻿{
   "name": "tling-core",
-  "version-string": "0.1009-beta",
+  "version-string": "1.0-rc1",
   "dependencies": [
     {
       "name": "nlohmann-json"
