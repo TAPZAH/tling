@@ -136,6 +136,7 @@ constexpr int kSettingsOcrEngine = 1236;
 constexpr int kSettingsOcrOnly = 1237;
 constexpr int kSettingsFloatButton = 1238;
 constexpr int kSettingsOcrQuality = 1239;
+constexpr int kSettingsReset = 1241;
 constexpr int kResultCopyButton = 1302;
 constexpr int kResultCloseButton = 1303;
 constexpr int kResultReplaceButton = 1304;
@@ -183,7 +184,6 @@ HWND g_image_button = nullptr;
 HWND g_float_button = nullptr;
 HWND g_float_tooltip = nullptr;
 bool g_float_button_uses_icon = false;
-bool g_gdiplus_ready = false;
 HWND g_result_edit = nullptr;
 HWND g_source_language_combo = nullptr;
 HWND g_target_language_combo = nullptr;
@@ -217,6 +217,7 @@ HWND g_settings_history_limit = nullptr;
 HWND g_settings_check_update = nullptr;
 HWND g_settings_install_update = nullptr;
 HWND g_settings_open_releases = nullptr;
+HWND g_settings_reset = nullptr;
 HWND g_settings_update_status = nullptr;
 HWND g_settings_engine_combo = nullptr;
 HWND g_settings_behavior_summary = nullptr;
@@ -7215,6 +7216,58 @@ LRESULT CALLBACK result_popup_proc(
     }
 }
 
+// Сброс настроек к значениям по умолчанию (пункт «Сбросить настройки…»).
+// remove_packs — вместе с настройками удалить каталоги языковых пакетов
+// (модели перевода, OCR-модели). Не трогает settings.json-клонов логов,
+// истории и файлов пользователя. Окно настроек закрывается и сразу
+// открывается заново — свежие значения видны без переоткрытия руками.
+void reset_settings_to_defaults(HWND settings_window, bool remove_packs) {
+    if (!g_runtime) {
+        return;
+    }
+    const HWND main_window = g_runtime->main_window;
+    offline_translator::AppSettings defaults{};
+    update_runtime_settings(
+        [&defaults](offline_translator::AppSettings& current) {
+            current = defaults;
+        });
+    try {
+        offline_translator::save_settings(defaults);
+    } catch (const std::exception&) {
+    }
+    if (remove_packs) {
+        const auto root = offline_translator::default_data_root();
+        const wchar_t* pack_dirs[] = {L"marian-models", L"nllb-200",
+                                      L"argos",        L"ppocr",
+                                      L"tessdata",     L"firefox-models"};
+        std::error_code ec;
+        for (const auto* dir : pack_dirs) {
+            std::filesystem::remove_all(root / dir, ec);
+        }
+        if (g_package_caption) {
+            refresh_package_list();
+        }
+    }
+    if (IsWindow(settings_window)) {
+        DestroyWindow(settings_window);
+    }
+    if (main_window) {
+        apply_settings_to_ui(defaults);
+        // Заново открыть настройки, чтобы пользователь видел значения
+        // по умолчанию, а не стёртую страницу.
+        SendMessageW(main_window, WM_COMMAND,
+                     static_cast<WPARAM>(kSettingsButton), 0);
+        for (int step = 0; step < 12; ++step) {
+            MSG message{};
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            Sleep(8);
+        }
+    }
+}
+
 void apply_settings_dialog(HWND settings_window) {
     if (!g_runtime) {
         return;
@@ -8388,9 +8441,9 @@ LRESULT CALLBACK settings_proc_impl(
             L"BUTTON",
             L"Сохранить",
             WS_VISIBLE | WS_CHILD | BS_OWNERDRAW | WS_TABSTOP,
-            248,
+            16,
             660,
-            118,
+            150,
             30,
             window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kSettingsSave)),
@@ -8400,12 +8453,24 @@ LRESULT CALLBACK settings_proc_impl(
             L"BUTTON",
             L"Отмена",
             WS_VISIBLE | WS_CHILD | BS_OWNERDRAW | WS_TABSTOP,
-            372,
+            176,
             660,
-            118,
+            142,
             30,
             window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kSettingsCancel)),
+            nullptr,
+            nullptr);
+        g_settings_reset = CreateWindowW(
+            L"BUTTON",
+            L"Сбросить настройки…",
+            WS_VISIBLE | WS_CHILD | BS_OWNERDRAW | WS_TABSTOP,
+            328,
+            660,
+            154,
+            30,
+            window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kSettingsReset)),
             nullptr,
             nullptr);
         apply_theme_to_window(window);
@@ -8650,6 +8715,24 @@ LRESULT CALLBACK settings_proc_impl(
         }
         if (id == kSettingsOpenReleases) {
             open_releases_page();
+            return 0;
+        }
+        if (id == kSettingsReset) {
+            const int answer = MessageBoxW(
+                window,
+                L"Сброс настроек:\n\n"
+                L"«Да» — вернуть значения по умолчанию, языковые пакеты "
+                L"оставить.\n"
+                L"«Нет» — вернуть значения по умолчанию и удалить языковые "
+                L"пакеты.\n"
+                L"«Отмена» — ничего не менять.",
+                L"Сброс настроек",
+                MB_YESNOCANCEL | MB_ICONQUESTION);
+            if (answer == IDYES) {
+                reset_settings_to_defaults(window, false);
+            } else if (answer == IDNO) {
+                reset_settings_to_defaults(window, true);
+            }
             return 0;
         }
     }
@@ -10144,23 +10227,10 @@ int run_smoke_loop(HWND window) {
         !g_packages_button || !g_settings_button || !g_image_button) {
         return 1;
     }
-    // Плавающая кнопка: создание и удаление по переключателю из трея.
+    // Плавающая кнопка: создание и удаление по переключателю из трея,
+    // плюс проверка, что рисуется десктопная иконка EXE, а не «Aa».
     show_float_button(true);
-    if (!IsWindow(g_float_button)) {
-        return 1;
-    }
-    HBITMAP icon_probe = nullptr;
-    bool probe_ok = compose_float_button_icon_bitmap(&icon_probe);
-    std::fprintf(stderr, "SMOKE-PROBE gdiplus_ready=%d compose=%s\n",
-                 g_gdiplus_ready ? 1 : 0, probe_ok ? "ok" : "FAIL");
-    if (!probe_ok) {
-        return 1;
-    }
-    if (icon_probe) {
-        DeleteObject(icon_probe);
-        icon_probe = nullptr;
-    }
-    if (!g_float_button_uses_icon) {
+    if (!IsWindow(g_float_button) || !g_float_button_uses_icon) {
         return 1;
     }
     show_float_button(false);
@@ -10218,7 +10288,52 @@ int run_smoke_loop(HWND window) {
     if (g_settings_scroll <= 0) {
         return 1;
     }
-    SendMessageW(g_runtime->settings_window, WM_CLOSE, 0, 0);
+    // Языки: минимум по три переключения во всех языковых комбобоксах
+    // (язык интерфейса, исходный/целевой в главном окне, резервный).
+    auto pump_smoke = [&message](int iterations) {
+        for (int step = 0; step < iterations; ++step) {
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+                if (message.message == WM_QUIT) {
+                    return;
+                }
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            Sleep(10);
+        }
+    };
+    auto rotate_combo = [&pump_smoke](HWND combo, int times) {
+        if (!combo) {
+            return;
+        }
+        const int count =
+            static_cast<int>(SendMessageW(combo, CB_GETCOUNT, 0, 0));
+        if (count <= 1) {
+            return;
+        }
+        for (int i = 0; i < times; ++i) {
+            SendMessageW(combo, CB_SETCURSEL,
+                         static_cast<WPARAM>((i + 1) % count), 0);
+            // CBN_SELCHANGE проигрывается синхронно, но даём очереди
+            // дожечь перерисовку и запись настройки.
+            pump_smoke(6);
+        }
+    };
+    rotate_combo(g_settings_ui_language, 3);
+    rotate_combo(g_source_language_combo, 3);
+    rotate_combo(g_target_language_combo, 3);
+    rotate_combo(g_fallback_target_language_combo, 3);
+    try {
+        if (g_runtime) {
+            offline_translator::save_settings(g_runtime->settings);
+        }
+    } catch (const std::exception&) {
+    }
+    SendMessageW(
+        g_runtime->settings_window,
+        WM_CLOSE,
+        0,
+        0);
     for (int step = 0; step < 20; ++step) {
         MSG pump{};
         while (PeekMessageW(&pump, nullptr, 0, 0, PM_REMOVE)) {
@@ -10239,6 +10354,60 @@ int run_smoke_loop(HWND window) {
         return 1;
     }
     return 0;
+}
+
+// Smoke-проверка установки пакетов: открывает окно «Пакеты», по очереди
+// выбирает каждую строку списка и нажимает «Установить» — это реальный
+// путь загрузки пакетов переводчиков (сеть/доступность каталога решает,
+// дойдёт ли скачивание до конца; задача проверки — что путь исполняется).
+int run_package_smoke_loop(HWND window) {
+    MSG message{};
+    auto pump = [](int iterations) {
+        MSG local{};
+        for (int step = 0; step < iterations; ++step) {
+            while (PeekMessageW(&local, nullptr, 0, 0, PM_REMOVE)) {
+                if (local.message == WM_QUIT) {
+                    return false;
+                }
+                TranslateMessage(&local);
+                DispatchMessageW(&local);
+            }
+            Sleep(20);
+        }
+        return true;
+    };
+    SendMessageW(window, WM_COMMAND, kPackagesButton, 0);
+    if (!pump(15) || !g_runtime || !g_runtime->packages_window) {
+        return 1;
+    }
+    HWND list = g_package_list;
+    HWND install = g_package_install;
+    if (!list || !install) {
+        return 1;
+    }
+    const int rows =
+        static_cast<int>(SendMessageW(list, LB_GETCOUNT, 0, 0));
+    const HWND packages = g_runtime->packages_window;
+    for (int row = 0; row < rows; ++row) {
+        SendMessageW(list, LB_SETCURSEL, static_cast<WPARAM>(row), 0);
+        SendMessageW(install, BM_CLICK, 0, 0);
+        pump(8);
+        if (g_runtime && g_runtime->closing) {
+            break;
+        }
+    }
+    // Даём фоновым потокам установки дописать статус в лог.
+    pump(180);
+    if (IsWindow(packages)) {
+        SendMessageW(packages, WM_CLOSE, 0, 0);
+        pump(20);
+    }
+    DestroyWindow(window);
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return IsWindow(window) ? 1 : 0;
 }
 
 // Smoke-проверка попапов выделения: кнопка с иконкой и окно результата
@@ -10387,6 +10556,9 @@ int WINAPI wWinMain(
     }
     // Оба smoke-режима идут мимо единственного экземпляра и горячих клавиш:
     // иначе запущенное приложение превращает проверки в тихий no-op.
+    const bool smoke_packages =
+        command_has_flag(command_line, L"--smoke-packages") ||
+        command_has_flag(GetCommandLineW(), L"--smoke-packages");
     g_smoke_mode = command_has_flag(command_line, L"--smoke-start") ||
         command_has_flag(GetCommandLineW(), L"--smoke-start") ||
         command_has_flag(command_line, L"--smoke-popup") ||
@@ -10852,7 +11024,6 @@ int WINAPI wWinMain(
     const bool gdiplus_ready =
         Gdiplus::GdiplusStartup(&gdiplus_token, &gdiplus_input, nullptr) ==
         Gdiplus::Ok;
-    g_gdiplus_ready = gdiplus_ready;
     if (command_has_flag(command_line, L"--smoke-popup") ||
         command_has_flag(GetCommandLineW(), L"--smoke-popup")) {
         const int result = run_popup_smoke_loop(window);
@@ -10866,6 +11037,12 @@ int WINAPI wWinMain(
             Gdiplus::GdiplusShutdown(gdiplus_token);
         }
         return run_smoke_loop(window);
+    }
+    if (smoke_packages) {
+        if (gdiplus_ready) {
+            Gdiplus::GdiplusShutdown(gdiplus_token);
+        }
+        return run_package_smoke_loop(window);
     }
     add_tray_icon(window);
     g_app_start_tick = GetTickCount64();
