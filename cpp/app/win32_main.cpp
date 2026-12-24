@@ -4382,6 +4382,56 @@ bool excel_is_foreground() {
         _wcsicmp(class_name, L"XLMAIN") == 0;
 }
 
+// Возврат фокуса окну Excel: пункт меню трея забирает активность себе,
+// а режим «Буфер обмена» шлёт Ctrl+C/Ctrl+V именно в активное окно.
+bool activate_excel_window() {
+    if (excel_is_foreground()) {
+        return true;
+    }
+    HWND target = nullptr;
+    EnumWindows(
+        [](HWND hwnd, LPARAM param) -> BOOL {
+            if (!IsWindowVisible(hwnd)) {
+                return TRUE;
+            }
+            wchar_t class_name[64]{};
+            if (!GetClassNameW(hwnd, class_name, 64) ||
+                _wcsicmp(class_name, L"XLMAIN") != 0) {
+                return TRUE;
+            }
+            *reinterpret_cast<HWND*>(param) = hwnd;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&target));
+    if (!target) {
+        return false;
+    }
+    if (IsIconic(target)) {
+        ShowWindow(target, SW_RESTORE);
+    } else {
+        ShowWindow(target, SW_SHOW);
+    }
+    const HWND previous = GetForegroundWindow();
+    const DWORD previous_thread =
+        previous ? GetWindowThreadProcessId(previous, nullptr) : 0;
+    const DWORD current_thread = GetCurrentThreadId();
+    const bool attached = previous_thread != 0 &&
+        previous_thread != current_thread &&
+        AttachThreadInput(current_thread, previous_thread, TRUE) != FALSE;
+    BringWindowToTop(target);
+    SetForegroundWindow(target);
+    if (attached) {
+        AttachThreadInput(current_thread, previous_thread, FALSE);
+    }
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        if (excel_is_foreground()) {
+            return true;
+        }
+        Sleep(50);
+    }
+    return excel_is_foreground();
+}
+
 // Хоткей мог быть нажат с зажатыми модификаторами: не шлём Ctrl+C/V, пока
 // пользователь их не отпустит, иначе send_* введёт просто «c»/«v».
 void wait_for_modifiers_released() {
@@ -9723,6 +9773,9 @@ if (message == WM_COMMAND && LOWORD(w_param) == kTrayCheckUpdate) {
                 set_status(disabled);
                 show_tray_balloon(L"TLing — Excel", disabled, false);
                 return 0;
+            }
+            if (!excel_is_foreground()) {
+                activate_excel_window();
             }
             start_excel_translation(window);
             return 0;
