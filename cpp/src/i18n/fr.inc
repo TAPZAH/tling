@@ -1,5 +1,5 @@
 // Французский словарь интерфейса (ключи — русские строки).
-constexpr std::array<Pair, 223> kStringsFr{{
+constexpr std::array<Pair, 225> kStringsFr{{
     {L"Автоматически копировать выделенный текст в буфер обмена", L"Copier automatiquement le texte s\u00e9lectionn\u00e9 dans le presse-papiers"},
     {L"Автор: ", L"Auteur : "},
     {L"Версия: ", L"Version : "},
@@ -215,7 +215,9 @@ constexpr std::array<Pair, 223> kStringsFr{{
     {L"Только OCR", L"OCR uniquement"},
     {L"Настройки…", L"Param\u00e8tres\u2026"},
     {L"Область экрана…", L"Zone d'\u00e9cran\u2026"},
-    {L"Ячейки Word/Excel", L"Cellules Word/Excel"},
+    {L"Область экрана → Word/Excel…", L"Zone d'\u00e9cran \u2192 Word/Excel\u2026"},
+    {L"Excel: перевести ячейки", L"Excel : traduire les cellules"},
+    {L"Перевод ячеек Excel выключен в настройках", L"La traduction des cellules Excel est d\u00e9sactiv\u00e9e dans les param\u00e8tres"},
     {L"Документы", L"Documents"},
     {L"Интерфейс", L"Interface"},
     {L"Файлы", L"Fichiers"},

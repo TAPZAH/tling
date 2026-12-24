@@ -1,5 +1,5 @@
 // Немецкий словарь интерфейса (ключи — русские строки).
-constexpr std::array<Pair, 223> kStringsDe{{
+constexpr std::array<Pair, 225> kStringsDe{{
     {L"Автоматически копировать выделенный текст в буфер обмена", L"Ausgew\u00e4hlten Text automatisch in die Zwischenablage kopieren"},
     {L"Автор: ", L"Autor: "},
     {L"Версия: ", L"Version: "},
@@ -215,7 +215,9 @@ constexpr std::array<Pair, 223> kStringsDe{{
     {L"Только OCR", L"Nur OCR"},
     {L"Настройки…", L"Einstellungen\u2026"},
     {L"Область экрана…", L"Bildschirmbereich\u2026"},
-    {L"Ячейки Word/Excel", L"Word/Excel-Zellen"},
+    {L"Область экрана → Word/Excel…", L"Bildschirmbereich \u2192 Word/Excel\u2026"},
+    {L"Excel: перевести ячейки", L"Excel: Zellen \u00fcbersetzen"},
+    {L"Перевод ячеек Excel выключен в настройках", L"Excel-Zell\u00fcbersetzung ist in den Einstellungen deaktiviert"},
     {L"Документы", L"Dokumente"},
     {L"Интерфейс", L"Oberfl\u00e4che"},
     {L"Файлы", L"Dateien"},

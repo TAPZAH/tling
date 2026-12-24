@@ -1,5 +1,5 @@
 // Испанский словарь интерфейса (ключи — русские строки).
-constexpr std::array<Pair, 223> kStringsEs{{
+constexpr std::array<Pair, 225> kStringsEs{{
     {L"Автоматически копировать выделенный текст в буфер обмена", L"Copiar autom\u00e1ticamente el texto seleccionado al portapapeles"},
     {L"Автор: ", L"Autor: "},
     {L"Версия: ", L"Versi\u00f3n: "},
@@ -215,7 +215,9 @@ constexpr std::array<Pair, 223> kStringsEs{{
     {L"Только OCR", L"Solo OCR"},
     {L"Настройки…", L"Configuraci\u00f3n\u2026"},
     {L"Область экрана…", L"\u00c1rea de pantalla\u2026"},
-    {L"Ячейки Word/Excel", L"Celdas de Word/Excel"},
+    {L"Область экрана → Word/Excel…", L"\u00c1rea de pantalla \u2192 Word/Excel\u2026"},
+    {L"Excel: перевести ячейки", L"Excel: traducir celdas"},
+    {L"Перевод ячеек Excel выключен в настройках", L"La traducci\u00f3n de celdas de Excel est\u00e1 desactivada en la configuraci\u00f3n"},
     {L"Документы", L"Documentos"},
     {L"Интерфейс", L"Interfaz"},
     {L"Файлы", L"Archivos"},

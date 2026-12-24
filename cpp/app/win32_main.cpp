@@ -164,6 +164,7 @@ constexpr int kTrayFloatButton = 3010;
 constexpr int kTrayOcrOnly = 3011;
 constexpr int kTraySettings = 3012;
 constexpr int kTrayTranslateRoot = 3013;
+constexpr int kTrayExcelCells = 3014;
 constexpr int kTrayHistoryRoot = 3097;
 constexpr int kTrayHistoryEmpty = 3098;
 constexpr int kTrayHistoryClear = 3099;
@@ -2760,7 +2761,9 @@ const wchar_t* tray_menu_label(UINT id) {
         case kTrayImageFile:
             return L"Изображение…";
         case kTrayImageRegion:
-            return L"Ячейки Word/Excel";
+            return L"Область экрана → Word/Excel…";
+        case kTrayExcelCells:
+            return L"Excel: перевести ячейки";
         case kTrayFloatButton:
             return L"Плавающая кнопка";
         case kTrayOcrOnly:
@@ -2803,7 +2806,7 @@ const wchar_t* tray_menu_hint(UINT id) {
     switch (id) {
         case kTrayScreenOcr:
             return L"Ctrl+Shift+S";
-        case kTrayImageRegion: {
+        case kTrayExcelCells: {
             static std::wstring excel_hint;
             const std::string spec = g_runtime
                 ? g_runtime->settings.excel_hotkey
@@ -2919,7 +2922,7 @@ void draw_tray_glyph(HDC dc, const RECT& box, UINT id, COLORREF color) {
         LineTo(dc, x + 10, y + 9);
         LineTo(dc, x + 13, y + 7);
         dot(11, 5);
-    } else if (id == kTrayImageRegion) {
+    } else if (id == kTrayImageRegion || id == kTrayExcelCells) {
         rect16(2, 3, 13, 13);
         line(8, 3, 8, 13);
         line(2, 8, 13, 8);
@@ -3046,6 +3049,7 @@ void show_tray_menu(HWND window) {
     append_item(translate_menu, kTrayScreenOcr);
     append_item(translate_menu, kTrayImageFile);
     append_item(translate_menu, kTrayImageRegion);
+    append_item(translate_menu, kTrayExcelCells);
     apply_background(translate_menu);
     MENUITEMINFOW translate_item{};
     translate_item.cbSize = sizeof(translate_item);
@@ -9764,6 +9768,18 @@ if (message == WM_COMMAND && LOWORD(w_param) == kTrayCheckUpdate) {
         }
         if (message == WM_COMMAND && LOWORD(w_param) == kTrayImageRegion) {
             start_image_region_translation(window);
+            return 0;
+        }
+        if (message == WM_COMMAND && LOWORD(w_param) == kTrayExcelCells) {
+            if (g_runtime && !g_runtime->settings.excel_translation) {
+                const std::wstring disabled =
+                    offline_translator::tr(
+                        L"Перевод ячеек Excel выключен в настройках");
+                set_status(disabled);
+                show_tray_balloon(L"TLing — Excel", disabled, false);
+                return 0;
+            }
+            start_excel_translation(window);
             return 0;
         }
         if (message == WM_COMMAND && LOWORD(w_param) == kTrayFloatButton) {
