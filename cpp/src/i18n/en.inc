@@ -1,5 +1,5 @@
 // Английский словарь интерфейса (ключи — русские строки).
-constexpr std::array<Pair, 227> kStringsEn{{
+constexpr std::array<Pair, 233> kStringsEn{{
     {L"Автоматически копировать выделенный текст в буфер обмена", L"Automatically copy the selected text to the clipboard"},
     {L"Автор: ", L"Author: "},
     {L"Версия: ", L"Version: "},
@@ -226,4 +226,10 @@ constexpr std::array<Pair, 227> kStringsEn{{
     {L"Качество PP-OCR:", L"PP-OCR quality:"},
     {L"Быстро (мобильная модель)", L"Fast (mobile model)"},
     {L"Точно (серверный детектор, ~87 МБ)", L"Accurate (server detector, ~87 MB)"},
+    {L"Пункт TLing в контекстном меню Excel", L"TLing item in the Excel context menu"},
+    {L"Подменю TLing в правой кнопке Excel: перевести, добавить или заменить. Изменения вступят в силу после перезапуска Excel.", L"Adds a TLing submenu to Excel's right-click menu: translate, add or replace. Restart Excel for changes to take effect."},
+    {L"Перевод заменён в Excel: ячеек ", L"Translation replaced in Excel: cells "},
+    {L"Текст заменён переводом", L"Text replaced with the translation"},
+    {L"Текст дополнен переводом", L"Text extended with the translation"},
+    {L"Перевод готов", L"Translation ready"},
 }};

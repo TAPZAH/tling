@@ -154,6 +154,7 @@ add_library(offline_translator_core
     src/compression.cpp
     src/document_export.cpp
     src/document_layout.cpp
+    src/excel_addin_registry.cpp
     src/excel_cells.cpp
     src/file_transfer.cpp
     src/firefox_engine.cpp
@@ -239,6 +240,31 @@ if (ENABLE_CTRANSLATE2)
             app/image_render.cpp
             app/tling.rc
         )
+        add_library(TLingExcel SHARED
+            excel_addin/excel_addin.cpp
+        )
+        set_target_properties(TLingExcel PROPERTIES
+            PREFIX ""
+            OUTPUT_NAME "TLingExcel"
+            SUFFIX ".xll"
+        )
+        target_link_libraries(TLingExcel PRIVATE
+            user32
+            ole32
+            oleaut32
+            oleacc
+            shell32
+            advapi32
+        )
+        add_custom_command(TARGET TLingExcel POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:TLingExcel>"
+                "$<TARGET_FILE_DIR:TLing>/TLingExcel.xll"
+            COMMENT "Копирование TLingExcel.xll рядом с TLing.exe"
+        )
+        if (MSVC)
+            target_compile_options(TLingExcel PRIVATE /EHsc /permissive- /utf-8)
+        endif()
     endif()
     target_include_directories(nllb_smoke
         PRIVATE
@@ -346,6 +372,7 @@ if (ENABLE_CTRANSLATE2)
                 dwmapi
                 ole32
                 oleaut32
+                oleacc
         )
         offline_translator_deploy_ocr_runtime(TLing)
         offline_translator_deploy_paddle_runtime(TLing)
@@ -558,7 +585,7 @@ if (WIN32)
             ${CMAKE_CURRENT_SOURCE_DIR}/include
             ${CMAKE_CURRENT_SOURCE_DIR}/app
     )
-    target_link_libraries(excel_com_tests PRIVATE ole32 oleaut32)
+    target_link_libraries(excel_com_tests PRIVATE ole32 oleaut32 oleacc)
     if (MSVC)
         target_compile_options(excel_com_tests PRIVATE /EHsc /permissive- /utf-8)
     endif()

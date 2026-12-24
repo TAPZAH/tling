@@ -8,7 +8,9 @@
 #include <windows.h>
 #include <objbase.h>
 #include <oleauto.h>
+#include <oleacc.h>
 #include <tlhelp32.h>
+#include <cstdint>
 
 namespace tling_excel {
 namespace {
@@ -285,6 +287,68 @@ bool any_excel_process() {
     return found;
 }
 
+IDispatch* application_from_native_window(HWND window) {
+    if (!window) {
+        return nullptr;
+    }
+    IDispatch* accessible = nullptr;
+    const HRESULT hr = AccessibleObjectFromWindow(
+        window,
+        static_cast<DWORD>(OBJID_NATIVEOM),
+        IID_IDispatch,
+        reinterpret_cast<void**>(&accessible));
+    if (FAILED(hr) || !accessible) {
+        return nullptr;
+    }
+    Dispatch root(accessible);
+    VARIANT app_value;
+    if (get_property(root.get(), L"Application", &app_value)) {
+        IDispatch* app = take_dispatch(&app_value);
+        if (app) {
+            return app;
+        }
+    }
+    VARIANT bars_value;
+    if (get_property(root.get(), L"CommandBars", &bars_value)) {
+        VariantClear(&bars_value);
+        accessible->AddRef();
+        return accessible;
+    }
+    return nullptr;
+}
+
+struct ExcelChildProbe {
+    HWND window{nullptr};
+};
+
+BOOL CALLBACK find_excel_child_window(HWND child, LPARAM param) {
+    auto* probe = reinterpret_cast<ExcelChildProbe*>(param);
+    wchar_t class_name[64]{};
+    if (GetClassNameW(child, class_name, 64) &&
+        (_wcsicmp(class_name, L"EXCEL7") == 0 ||
+         _wcsicmp(class_name, L"EXCEL6") == 0)) {
+        probe->window = child;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+IDispatch* application_from_preferred_window(HWND preferred) {
+    if (!preferred) {
+        return nullptr;
+    }
+    if (IDispatch* app = application_from_native_window(preferred)) {
+        return app;
+    }
+    ExcelChildProbe probe;
+    EnumChildWindows(
+        preferred, find_excel_child_window, reinterpret_cast<LPARAM>(&probe));
+    if (probe.window) {
+        return application_from_native_window(probe.window);
+    }
+    return nullptr;
+}
+
 }  // анонимное пространство имён
 
 struct ExcelSession::Impl {
@@ -307,6 +371,10 @@ ExcelSession::~ExcelSession() {
 }
 
 bool ExcelSession::attach(std::wstring* error) {
+    return attach(nullptr, error);
+}
+
+bool ExcelSession::attach(void* preferred_window, std::wstring* error) {
     if (!impl_) {
         return false;
     }
@@ -328,22 +396,85 @@ bool ExcelSession::attach(std::wstring* error) {
         }
         return false;
     }
-    IUnknown* unknown = nullptr;
-    if (FAILED(GetActiveObject(clsid, nullptr, &unknown)) || !unknown) {
-        if (error) {
-            *error = L"Excel не запущен";
+    auto application_from_unknown = [](IUnknown* unknown) -> IDispatch* {
+        if (!unknown) {
+            return nullptr;
         }
-        return false;
-    }
+        IDispatch* dispatch = nullptr;
+        const HRESULT status = unknown->QueryInterface(
+            IID_IDispatch, reinterpret_cast<void**>(&dispatch));
+        return SUCCEEDED(status) ? dispatch : nullptr;
+    };
+    auto application_hwnd = [](IDispatch* app) -> std::intptr_t {
+        VARIANT value;
+        if (!get_property(app, L"Hwnd", &value)) {
+            return 0;
+        }
+        std::intptr_t hwnd = 0;
+        if (value.vt == VT_I4) {
+            hwnd = value.lVal;
+        } else if (value.vt == VT_I8) {
+            hwnd = static_cast<std::intptr_t>(value.llVal);
+        }
+        VariantClear(&value);
+        return hwnd;
+    };
     IDispatch* app = nullptr;
-    const HRESULT status =
-        unknown->QueryInterface(IID_IDispatch, reinterpret_cast<void**>(&app));
-    unknown->Release();
-    if (FAILED(status) || !app) {
-        if (error) {
-            *error = L"Excel не отвечает";
+    if (preferred_window) {
+        const std::intptr_t preferred =
+            reinterpret_cast<std::intptr_t>(preferred_window);
+        app = application_from_preferred_window(
+            reinterpret_cast<HWND>(preferred_window));
+        IRunningObjectTable* rot = nullptr;
+        if (!app && SUCCEEDED(GetRunningObjectTable(0, &rot)) && rot) {
+            IEnumMoniker* monikers = nullptr;
+            if (SUCCEEDED(rot->EnumRunning(&monikers)) && monikers) {
+                IMoniker* moniker = nullptr;
+                while (monikers->Next(1, &moniker, nullptr) == S_OK &&
+                       moniker) {
+                    IUnknown* object = nullptr;
+                    if (SUCCEEDED(rot->GetObject(moniker, &object)) &&
+                        object) {
+                        IDispatch* candidate =
+                            application_from_unknown(object);
+                        object->Release();
+                        if (candidate) {
+                            if (application_hwnd(candidate) == preferred) {
+                                app = candidate;
+                                moniker->Release();
+                                break;
+                            }
+                            candidate->Release();
+                        }
+                    }
+                    moniker->Release();
+                }
+                monikers->Release();
+            }
+            rot->Release();
         }
-        return false;
+        if (!app) {
+            if (error) {
+                *error = L"экземпляр Excel не найден";
+            }
+            return false;
+        }
+    } else {
+        IUnknown* unknown = nullptr;
+        if (FAILED(GetActiveObject(clsid, nullptr, &unknown)) || !unknown) {
+            if (error) {
+                *error = L"Excel не запущен";
+            }
+            return false;
+        }
+        app = application_from_unknown(unknown);
+        unknown->Release();
+        if (!app) {
+            if (error) {
+                *error = L"Excel не отвечает";
+            }
+            return false;
+        }
     }
     impl_->app.reset(app);
     return true;

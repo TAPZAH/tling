@@ -26,6 +26,9 @@ public:
     ExcelSession& operator=(const ExcelSession&) = delete;
 
     bool attach(std::wstring* error);
+    // Подключение к конкретному экземпляру Excel по HWND главного окна
+    // (например, переданному XLL-дополнением из контекстного меню).
+    bool attach(void* preferred_window, std::wstring* error);
     // Несколько несвязанных областей выделения не поддерживаются.
     bool read_selection(SelectionData* data, std::wstring* error);
     // Запись текста в ячейку выделения (координаты 1-based).

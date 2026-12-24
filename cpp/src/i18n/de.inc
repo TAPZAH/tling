@@ -1,5 +1,5 @@
 // Немецкий словарь интерфейса (ключи — русские строки).
-constexpr std::array<Pair, 224> kStringsDe{{
+constexpr std::array<Pair, 230> kStringsDe{{
     {L"Автоматически копировать выделенный текст в буфер обмена", L"Ausgew\u00e4hlten Text automatisch in die Zwischenablage kopieren"},
     {L"Автор: ", L"Autor: "},
     {L"Версия: ", L"Version: "},
@@ -223,4 +223,10 @@ constexpr std::array<Pair, 224> kStringsDe{{
     {L"Распознавание текста (OCR)", L"Texterkennung (OCR)"},
     {L"Кнопка у края экрана: перетащите на неё файл, чтобы перевести.", L"Schaltfl\u00e4che am Bildschirmrand: Datei darauf ziehen, um sie zu \u00fcbersetzen."},
     {L"Проверять обновления при запуске", L"Beim Start nach Updates suchen"},
+    {L"Пункт TLing в контекстном меню Excel", L"TLing-Eintrag im Excel-Kontextmen\u00fc"},
+    {L"Подменю TLing в правой кнопке Excel: перевести, добавить или заменить. Изменения вступят в силу после перезапуска Excel.", L"TLing-Untermen\u00fc im Excel-Rechtsklickmen\u00fc: \u00fcbersetzen, hinzuf\u00fcgen oder ersetzen. \u00c4nderungen werden nach einem Neustart von Excel wirksam."},
+    {L"Перевод заменён в Excel: ячеек ", L"\u00dcbersetzung in Excel ersetzt: Zellen "},
+    {L"Текст заменён переводом", L"Text durch \u00dcbersetzung ersetzt"},
+    {L"Текст дополнен переводом", L"Text um \u00dcbersetzung erg\u00e4nzt"},
+    {L"Перевод готов", L"\u00dcbersetzung fertig"},
 }};

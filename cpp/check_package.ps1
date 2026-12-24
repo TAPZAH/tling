@@ -34,6 +34,7 @@ function Test-RequiredLayout {
 
     $required = @(
         "TLing.exe",
+        "TLingExcel.xll",
         "ctranslate2.dll",
         "openblas.dll",
         "libprotobuf.dll",
@@ -105,7 +106,7 @@ function Get-SystemDllNames {
     return @(
         "kernel32.dll", "kernelbase.dll", "ntdll.dll", "user32.dll", "gdi32.dll",
         "gdi32full.dll", "shell32.dll", "shlwapi.dll", "advapi32.dll", "sechost.dll",
-        "ole32.dll", "oleaut32.dll", "combase.dll", "comctl32.dll", "comdlg32.dll",
+        "ole32.dll", "oleaut32.dll", "oleacc.dll", "combase.dll", "comctl32.dll", "comdlg32.dll",
         "winhttp.dll", "ws2_32.dll", "wsock32.dll", "bcrypt.dll", "bcryptprimitives.dll",
         "crypt32.dll", "cryptbase.dll", "dbghelp.dll", "rpcrt4.dll", "imm32.dll",
         "uxtheme.dll", "dwmapi.dll", "setupapi.dll", "cfgmgr32.dll", "powrprof.dll",
@@ -166,6 +167,7 @@ function Test-DumpbinClosure {
     $targets = @()
     $targets += Get-ChildItem -LiteralPath $Directory -Filter "*.exe" -File
     $targets += Get-ChildItem -LiteralPath $Directory -Filter "*.dll" -File
+    $targets += Get-ChildItem -LiteralPath $Directory -Filter "*.xll" -File
     foreach ($pe in $targets) {
         $importsText = & $Dumpbin /IMPORTS $pe.FullName 2>&1 | Out-String
         if ($importsText -match "(?i)delay load") {

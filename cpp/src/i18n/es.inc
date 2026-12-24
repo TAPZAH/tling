@@ -1,5 +1,5 @@
 // Испанский словарь интерфейса (ключи — русские строки).
-constexpr std::array<Pair, 224> kStringsEs{{
+constexpr std::array<Pair, 230> kStringsEs{{
     {L"Автоматически копировать выделенный текст в буфер обмена", L"Copiar autom\u00e1ticamente el texto seleccionado al portapapeles"},
     {L"Автор: ", L"Autor: "},
     {L"Версия: ", L"Versi\u00f3n: "},
@@ -223,4 +223,10 @@ constexpr std::array<Pair, 224> kStringsEs{{
     {L"Распознавание текста (OCR)", L"Reconocimiento de texto (OCR)"},
     {L"Кнопка у края экрана: перетащите на неё файл, чтобы перевести.", L"Un bot\u00f3n en el borde de la pantalla: arrastre un archivo para traducirlo."},
     {L"Проверять обновления при запуске", L"Buscar actualizaciones al iniciar"},
+    {L"Пункт TLing в контекстном меню Excel", L"Elemento TLing en el men\u00fa contextual de Excel"},
+    {L"Подменю TLing в правой кнопке Excel: перевести, добавить или заменить. Изменения вступят в силу после перезапуска Excel.", L"Submen\u00fa TLing en el men\u00fa contextual de Excel: traducir, a\u00f1adir o reemplazar. Los cambios surten efecto tras reiniciar Excel."},
+    {L"Перевод заменён в Excel: ячеек ", L"Traducci\u00f3n reemplazada en Excel: celdas "},
+    {L"Текст заменён переводом", L"Texto reemplazado por la traducci\u00f3n"},
+    {L"Текст дополнен переводом", L"Texto ampliado con la traducci\u00f3n"},
+    {L"Перевод готов", L"Traducci\u00f3n lista"},
 }};

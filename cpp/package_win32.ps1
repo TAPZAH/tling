@@ -295,6 +295,11 @@ try {
     }
     New-Item -ItemType Directory -Path $OutputDir | Out-Null
     Copy-RequiredFile $exe $OutputDir
+    $xll = Join-Path $releaseDir "TLingExcel.xll"
+    if (-not (Test-Path -LiteralPath $xll -PathType Leaf)) {
+        throw "Build TLingExcel.xll first: $xll"
+    }
+    Copy-RequiredFile $xll $OutputDir
 
     Copy-RuntimeDll "ctranslate2.dll" $releaseDir $CTranslate2Dir $OutputDir
     Copy-RuntimeDll "openblas.dll" $releaseDir "C:\vcpkg\installed\x64-windows\bin" $OutputDir

@@ -1,5 +1,5 @@
 // Французский словарь интерфейса (ключи — русские строки).
-constexpr std::array<Pair, 224> kStringsFr{{
+constexpr std::array<Pair, 230> kStringsFr{{
     {L"Автоматически копировать выделенный текст в буфер обмена", L"Copier automatiquement le texte s\u00e9lectionn\u00e9 dans le presse-papiers"},
     {L"Автор: ", L"Auteur : "},
     {L"Версия: ", L"Version : "},
@@ -223,4 +223,10 @@ constexpr std::array<Pair, 224> kStringsFr{{
     {L"Распознавание текста (OCR)", L"Reconnaissance de texte (OCR)"},
     {L"Кнопка у края экрана: перетащите на неё файл, чтобы перевести.", L"Un bouton en bord d'\u00e9cran : d\u00e9posez-y un fichier pour le traduire."},
     {L"Проверять обновления при запуске", L"V\u00e9rifier les mises \u00e0 jour au d\u00e9marrage"},
+    {L"Пункт TLing в контекстном меню Excel", L"Entr\u00e9e TLing dans le menu contextuel d'Excel"},
+    {L"Подменю TLing в правой кнопке Excel: перевести, добавить или заменить. Изменения вступят в силу после перезапуска Excel.", L"Sous-menu TLing dans le menu contextuel d'Excel : traduire, ajouter ou remplacer. Les modifications prennent effet apr\u00e8s le red\u00e9marrage d'Excel."},
+    {L"Перевод заменён в Excel: ячеек ", L"Traduction remplac\u00e9e dans Excel : cellules "},
+    {L"Текст заменён переводом", L"Texte remplac\u00e9 par la traduction"},
+    {L"Текст дополнен переводом", L"Texte compl\u00e9t\u00e9 par la traduction"},
+    {L"Перевод готов", L"Traduction pr\u00eate"},
 }};

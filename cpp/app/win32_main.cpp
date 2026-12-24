@@ -9,6 +9,7 @@
 #include "offline_translator/clipboard_history.hpp"
 #include "offline_translator/document_export.hpp"
 #include "offline_translator/document_layout.hpp"
+#include "offline_translator/excel_addin_registry.hpp"
 #include "offline_translator/excel_cells.hpp"
 #include "offline_translator/firefox_model_manager.hpp"
 #include "offline_translator/marian_model_manager.hpp"
@@ -83,6 +84,8 @@ constexpr UINT kUpdateInstallDoneMessage = WM_APP + 22;
 constexpr UINT kStartupUpdateCheckDoneMessage = WM_APP + 23;
 constexpr UINT kExcelResultMessage = WM_APP + 25;
 constexpr UINT kImageResultMessage = WM_APP + 26;
+constexpr wchar_t kExcelActionMessageName[] = L"TLing.ExcelContextAction";
+UINT g_excel_action_message = 0;
 constexpr UINT kSelectionPollTimer = 1;
 constexpr UINT kSelectionButtonHideTimer = 2;
 constexpr UINT kStartupUpdateTimer = 3;
@@ -132,6 +135,7 @@ constexpr int kSettingsAppendSeparator = 1231;
 constexpr int kSettingsExcelEnabled = 1232;
 constexpr int kSettingsExcelHotkey = 1233;
 constexpr int kSettingsExcelMethod = 1234;
+constexpr int kSettingsExcelContextMenu = 1242;
 constexpr int kSettingsOcrEngine = 1236;
 constexpr int kSettingsOcrOnly = 1237;
 constexpr int kSettingsFloatButton = 1238;
@@ -228,6 +232,7 @@ HWND g_settings_append_separator = nullptr;
 HWND g_settings_excel_enabled = nullptr;
 HWND g_settings_excel_hotkey = nullptr;
 HWND g_settings_excel_method = nullptr;
+HWND g_settings_excel_context_menu = nullptr;
 HWND g_settings_ocr_engine = nullptr;
 HWND g_settings_ocr_quality = nullptr;
 HWND g_settings_ocr_only = nullptr;
@@ -289,6 +294,9 @@ struct StatusPayload {
     bool failed{false};
     std::string source_code;
     std::string target_code;
+    bool preview{false};
+    std::wstring preview_text;
+    std::wstring preview_source;
 };
 
 struct UpdateCheckPayload {
@@ -3560,12 +3568,15 @@ void show_result_popup(
     const std::wstring& text,
     const std::string& source_code,
     const std::string& target_code,
-    bool original_only = false) {
+    bool original_only = false,
+    bool allow_actions = true,
+    const std::wstring* source_override = nullptr) {
     hide_selection_button();
     hide_result_popup();
     // Оригинал для кнопки «Добавить»/«Показать оригинал»: выделенный текст
     // на момент показа окна (позже выделение в чужом окне могло пропасть).
-    g_popup_source_text = trim_trailing_whitespace(g_selection.selected_text);
+    g_popup_source_text = trim_trailing_whitespace(
+        source_override ? *source_override : g_selection.selected_text);
     g_popup_translation_text = text;
     g_popup_showing_original = false;
     POINT cursor{};
@@ -3687,7 +3698,7 @@ void show_result_popup(
         1,
         0);
     const bool show_replace =
-        !original_only && !g_screen_ocr_mode &&
+        allow_actions && !original_only && !g_screen_ocr_mode &&
         text.rfind(L"Ошибка:", 0) != 0;
     const bool show_add = show_replace && !g_popup_source_text.empty();
     g_popup_replace_button = nullptr;
@@ -4384,25 +4395,34 @@ bool excel_is_foreground() {
 
 // Возврат фокуса окну Excel: пункт меню трея забирает активность себе,
 // а режим «Буфер обмена» шлёт Ctrl+C/Ctrl+V именно в активное окно.
-bool activate_excel_window() {
+bool activate_excel_window(HWND preferred = nullptr) {
     if (excel_is_foreground()) {
         return true;
     }
     HWND target = nullptr;
-    EnumWindows(
-        [](HWND hwnd, LPARAM param) -> BOOL {
-            if (!IsWindowVisible(hwnd)) {
-                return TRUE;
-            }
-            wchar_t class_name[64]{};
-            if (!GetClassNameW(hwnd, class_name, 64) ||
-                _wcsicmp(class_name, L"XLMAIN") != 0) {
-                return TRUE;
-            }
-            *reinterpret_cast<HWND*>(param) = hwnd;
-            return FALSE;
-        },
-        reinterpret_cast<LPARAM>(&target));
+    if (preferred && IsWindow(preferred)) {
+        wchar_t class_name[64]{};
+        if (GetClassNameW(preferred, class_name, 64) &&
+            _wcsicmp(class_name, L"XLMAIN") == 0) {
+            target = preferred;
+        }
+    }
+    if (!target) {
+        EnumWindows(
+            [](HWND hwnd, LPARAM param) -> BOOL {
+                if (!IsWindowVisible(hwnd)) {
+                    return TRUE;
+                }
+                wchar_t class_name[64]{};
+                if (!GetClassNameW(hwnd, class_name, 64) ||
+                    _wcsicmp(class_name, L"XLMAIN") != 0) {
+                    return TRUE;
+                }
+                *reinterpret_cast<HWND*>(param) = hwnd;
+                return FALSE;
+            },
+            reinterpret_cast<LPARAM>(&target));
+    }
     if (!target) {
         return false;
     }
@@ -4527,6 +4547,18 @@ struct ExcelJobConfig {
     int image_width{0};
     int image_height{0};
     bool output_png{false};
+    // Действие из контекстного меню Excel (0 — обычный перевод ячеек):
+    // 1/4 — показать перевод, 2/5 — добавить, 3/6 — заменить;
+    // 1..3 — диапазон ячеек, 4..6 — текст в режиме правки/строке формул.
+    int context_action{0};
+    HWND excel_hwnd{nullptr};
+};
+
+struct ExcelPreviewOutput {
+    std::wstring text;
+    std::wstring source_text;
+    std::string source_code;
+    std::string target_code;
 };
 
 std::pair<std::string, std::string> excel_direction(
@@ -4619,7 +4651,11 @@ bool run_excel_clipboard_job(
     const ExcelJobConfig& config,
     const std::shared_ptr<GuiRuntime>& runtime,
     std::wstring* message,
-    const std::wstring& preloaded) {
+    const std::wstring& preloaded,
+    ExcelPreviewOutput* preview = nullptr) {
+    if (!excel_is_foreground()) {
+        activate_excel_window(config.excel_hwnd);
+    }
     if (!excel_is_foreground()) {
         *message = L"Откройте Excel и выделите ячейки";
         return false;
@@ -4633,6 +4669,53 @@ bool run_excel_clipboard_job(
     if (raw.empty()) {
         *message = L"Не удалось прочитать выделение Excel";
         return false;
+    }
+    if (config.context_action >= 4) {
+        // Режим правки ячейки/строка формул: в буфере выделенный фрагмент.
+        std::vector<std::wstring> inputs{raw};
+        std::vector<std::wstring> outputs;
+        if (preview) {
+            const auto direction = excel_direction(config, raw);
+            preview->source_code = direction.first;
+            preview->target_code = direction.second;
+        }
+        if (!translate_text_batch(config, runtime, inputs, &outputs, message)) {
+            return false;
+        }
+        if (config.context_action == 4) {
+            if (preview) {
+                preview->text = outputs[0];
+                preview->source_text = raw;
+            }
+            *message = L"Перевод готов";
+            return true;
+        }
+        std::wstring result;
+        if (config.context_action == 5) {
+            result = trim_trailing_whitespace(raw) + config.separator +
+                outputs[0];
+        } else {
+            result = outputs[0];
+        }
+        if (!excel_is_foreground()) {
+            try {
+                offline_translator::Win32Clipboard clipboard(nullptr);
+                clipboard.set_text(result);
+            } catch (const std::exception&) {
+            }
+            *message = L"Excel потерял фокус — перевод скопирован в буфер";
+            return true;
+        }
+        wait_for_modifiers_released();
+        std::wstring error;
+        if (!excel_paste_text(result, &error)) {
+            *message = L"Ошибка: " + error;
+            return false;
+        }
+        *message = config.context_action == 5
+            ? L"Текст дополнен переводом"
+            : L"Текст заменён переводом";
+        return true;
     }
     auto grid = offline_translator::parse_excel_tsv(raw);
     const std::size_t cells = grid.cell_count();
@@ -4657,16 +4740,40 @@ bool run_excel_clipboard_job(
             positions.emplace_back(row, col);
         }
     }
+    if (preview && !inputs.empty()) {
+        const auto direction = excel_direction(config, inputs.front());
+        preview->source_code = direction.first;
+        preview->target_code = direction.second;
+    }
     std::vector<std::wstring> outputs;
     if (!translate_text_batch(config, runtime, inputs, &outputs, message)) {
         return false;
     }
+    if (config.context_action == 1) {
+        if (preview) {
+            std::wstring text;
+            std::wstring source;
+            for (std::size_t index = 0; index < inputs.size(); ++index) {
+                if (index != 0) {
+                    text += L"\n";
+                    source += L"\n";
+                }
+                text += outputs[index];
+                source += inputs[index];
+            }
+            preview->text = std::move(text);
+            preview->source_text = std::move(source);
+        }
+        *message = L"Перевод готов";
+        return true;
+    }
+    const bool replace = config.context_action == 3;
     for (std::size_t index = 0; index < positions.size(); ++index) {
         const auto [row, col] = positions[index];
-        grid.rows[row][col] = offline_translator::excel_combined_cell(
-            grid.rows[row][col],
-            outputs[index],
-            config.separator);
+        grid.rows[row][col] = replace
+            ? outputs[index]
+            : offline_translator::excel_combined_cell(
+                  grid.rows[row][col], outputs[index], config.separator);
     }
     const std::wstring result = offline_translator::serialize_excel_tsv(grid);
     if (!excel_is_foreground()) {
@@ -4685,7 +4792,9 @@ bool run_excel_clipboard_job(
         *message = L"Ошибка: " + error;
         return false;
     }
-    *message = L"Перевод записан в Excel: ячеек " +
+    *message =
+        (replace ? L"Перевод заменён в Excel: ячеек "
+                 : L"Перевод записан в Excel: ячеек ") +
         std::to_wstring(positions.size());
     return true;
 }
@@ -4694,11 +4803,15 @@ bool run_excel_com_job(
     const ExcelJobConfig& config,
     const std::shared_ptr<GuiRuntime>& runtime,
     std::wstring* message,
-    bool* fallback_allowed) {
+    bool* fallback_allowed,
+    ExcelPreviewOutput* preview = nullptr) {
     *fallback_allowed = true;
     tling_excel::ExcelSession session;
     std::wstring error;
-    if (!session.attach(&error)) {
+    const bool attached = config.excel_hwnd
+        ? session.attach(config.excel_hwnd, &error)
+        : session.attach(&error);
+    if (!attached) {
         *message = L"Не удалось подключиться к Excel (" + error + L")";
         return false;
     }
@@ -4738,23 +4851,49 @@ bool run_excel_com_job(
         return false;
     }
     std::vector<std::wstring> outputs;
+    if (preview) {
+        const auto direction = excel_direction(config, inputs.front());
+        preview->source_code = direction.first;
+        preview->target_code = direction.second;
+    }
     if (!translate_text_batch(config, runtime, inputs, &outputs, message)) {
         return false;
+    }
+    if (config.context_action == 1) {
+        if (preview) {
+            std::wstring text;
+            std::wstring source;
+            for (std::size_t index = 0; index < inputs.size(); ++index) {
+                if (index != 0) {
+                    text += L"\n";
+                    source += L"\n";
+                }
+                text += outputs[index];
+                source += inputs[index];
+            }
+            preview->text = std::move(text);
+            preview->source_text = std::move(source);
+        }
+        *message = L"Перевод готов";
+        return true;
     }
     // После первой записи откат на буфер обмена уже нельзя: часть ячеек
     // была бы переведена дважды.
     *fallback_allowed = false;
+    const bool replace = config.context_action == 3;
     for (std::size_t index = 0; index < inputs.size(); ++index) {
-        const std::wstring combined = offline_translator::excel_combined_cell(
-            inputs[index],
-            outputs[index],
-            config.separator);
-        if (!session.write_cell(rows[index], cols[index], combined, &error)) {
+        const std::wstring value = replace
+            ? outputs[index]
+            : offline_translator::excel_combined_cell(
+                  inputs[index], outputs[index], config.separator);
+        if (!session.write_cell(rows[index], cols[index], value, &error)) {
             *message = L"Не удалось записать ячейку Excel (" + error + L")";
             return false;
         }
     }
-    *message = L"Перевод записан в Excel: ячеек " +
+    *message =
+        (replace ? L"Перевод заменён в Excel: ячеек "
+                 : L"Перевод записан в Excel: ячеек ") +
         std::to_wstring(inputs.size());
     return true;
 }
@@ -4804,8 +4943,15 @@ ExcelJobConfig capture_job_config() {
     return config;
 }
 
-void start_excel_translation(HWND main_window, std::wstring preloaded = {}) {
-    if (!g_runtime || !g_runtime->settings.excel_translation) {
+void start_excel_translation(
+    HWND main_window,
+    std::wstring preloaded = {},
+    int context_action = 0,
+    HWND excel_hwnd = nullptr) {
+    if (!g_runtime) {
+        return;
+    }
+    if (context_action == 0 && !g_runtime->settings.excel_translation) {
         return;
     }
     if (g_runtime->excel_busy.exchange(true)) {
@@ -4814,24 +4960,32 @@ void start_excel_translation(HWND main_window, std::wstring preloaded = {}) {
         return;
     }
     ExcelJobConfig config = capture_job_config();
+    config.context_action = context_action;
+    config.excel_hwnd = excel_hwnd;
+    const bool preview_action = context_action == 1 || context_action == 4;
     auto runtime = g_runtime;
     offline_translator::app_log_info(
-        "excel: старт метод=" + config.write_method + " " + runtime_flags());
+        "excel: старт метод=" + config.write_method +
+        " действие=" + std::to_string(context_action) + " " + runtime_flags());
     set_status(L"Перевожу ячейки Excel…");
-    std::thread([main_window, config, runtime, preloaded = std::move(preloaded)]() {
+    std::thread([main_window, config, runtime, preloaded = std::move(preloaded),
+                 preview_action]() {
         auto* payload = new StatusPayload();
         std::wstring message;
+        ExcelPreviewOutput preview_output;
         bool success = false;
-        const bool try_com =
-            config.write_method == offline_translator::kExcelWriteCom ||
-            config.write_method == offline_translator::kExcelWriteAuto;
+        // Текст в режиме правки ячейки/строке формул читается только буфером.
+        const bool try_com = config.context_action < 4 &&
+            (config.write_method == offline_translator::kExcelWriteCom ||
+             config.write_method == offline_translator::kExcelWriteAuto);
         if (try_com) {
             bool fallback_allowed = false;
             success = run_excel_com_job(
                 config,
                 runtime,
                 &message,
-                &fallback_allowed);
+                &fallback_allowed,
+                &preview_output);
             if (!success && fallback_allowed &&
                 config.write_method == offline_translator::kExcelWriteAuto) {
                 offline_translator::app_log_info(
@@ -4841,18 +4995,27 @@ void start_excel_translation(HWND main_window, std::wstring preloaded = {}) {
                     config,
                     runtime,
                     &message,
-                    preloaded);
+                    preloaded,
+                    &preview_output);
             }
         } else {
             success = run_excel_clipboard_job(
                 config,
                 runtime,
                 &message,
-                preloaded);
+                preloaded,
+                &preview_output);
         }
         runtime->excel_busy = false;
         payload->failed = !success;
         payload->text = message;
+        if (preview_action && success) {
+            payload->preview = true;
+            payload->preview_text = preview_output.text;
+            payload->preview_source = preview_output.source_text;
+            payload->source_code = preview_output.source_code;
+            payload->target_code = preview_output.target_code;
+        }
         if (runtime->closing || !IsWindow(main_window) ||
             !PostMessageW(
                 main_window,
@@ -4862,6 +5025,37 @@ void start_excel_translation(HWND main_window, std::wstring preloaded = {}) {
             delete payload;
         }
     }).detach();
+}
+
+void apply_excel_addin_registration(
+    const offline_translator::AppSettings& settings) {
+    if (g_smoke_mode) {
+        return;
+    }
+    const std::filesystem::path xll =
+        executable_path().parent_path() / L"TLingExcel.xll";
+    if (!settings.excel_context_menu) {
+        offline_translator::unregister_excel_addin(xll);
+        offline_translator::app_log_info(
+            "excel: пункт контекстного меню отключён");
+        return;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(xll, ec)) {
+        offline_translator::app_log_warn(
+            "excel: не найден TLingExcel.xll рядом с TLing.exe (" +
+            to_utf8(xll.wstring()) + ")");
+        return;
+    }
+    std::wstring error;
+    if (!offline_translator::register_excel_addin(xll, &error)) {
+        offline_translator::app_log_warn(
+            "excel: не удалось зарегистрировать TLingExcel.xll: " +
+            to_utf8(error));
+        return;
+    }
+    offline_translator::app_log_info(
+        "excel: TLingExcel.xll зарегистрирован: " + to_utf8(xll.wstring()));
 }
 
 // Выбор файла изображения и пути сохранения результата.
@@ -7238,6 +7432,7 @@ void reset_settings_to_defaults(HWND settings_window, bool remove_packs) {
         offline_translator::save_settings(defaults);
     } catch (const std::exception&) {
     }
+    apply_excel_addin_registration(defaults);
     if (remove_packs) {
         const auto root = offline_translator::default_data_root();
         const wchar_t* pack_dirs[] = {L"marian-models", L"nllb-200",
@@ -7336,6 +7531,14 @@ void apply_settings_dialog(HWND settings_window) {
         settings.excel_write_method =
             excel_method_from_combo(g_settings_excel_method);
     }
+    if (g_settings_excel_context_menu) {
+        settings.excel_context_menu =
+            SendMessageW(
+                g_settings_excel_context_menu,
+                BM_GETCHECK,
+                0,
+                0) == BST_CHECKED;
+    }
     if (g_settings_ocr_engine) {
         settings.ocr_engine = ocr_engine_from_combo(g_settings_ocr_engine);
     }
@@ -7418,6 +7621,7 @@ void apply_settings_dialog(HWND settings_window) {
         }
         if (!g_smoke_mode) {
             offline_translator::save_settings(settings);
+            apply_excel_addin_registration(settings);
             const bool autostart =
                 SendMessageW(g_settings_autostart, BM_GETCHECK, 0, 0) ==
                 BST_CHECKED;
@@ -7489,6 +7693,7 @@ void close_settings_window() {
     g_settings_excel_enabled = nullptr;
     g_settings_excel_hotkey = nullptr;
     g_settings_excel_method = nullptr;
+    g_settings_excel_context_menu = nullptr;
     g_settings_ocr_engine = nullptr;
     g_settings_ocr_quality = nullptr;
     g_settings_ocr_only = nullptr;
@@ -8107,13 +8312,37 @@ LRESULT CALLBACK settings_proc_impl(
             316,
             470,
             54);
+        g_settings_excel_context_menu = content(
+            kSettingsPageDocuments,
+            L"BUTTON",
+            L"Пункт TLing в контекстном меню Excel",
+            BS_AUTOCHECKBOX | WS_TABSTOP,
+            16,
+            378,
+            470,
+            24,
+            kSettingsExcelContextMenu);
+        SendMessageW(
+            g_settings_excel_context_menu,
+            BM_SETCHECK,
+            settings.excel_context_menu ? BST_CHECKED : BST_UNCHECKED,
+            0);
+        content(
+            kSettingsPageDocuments,
+            L"STATIC",
+            L"Подменю TLing в правой кнопке Excel: перевести, добавить или заменить. Изменения вступят в силу после перезапуска Excel.",
+            0,
+            16,
+            404,
+            470,
+            40);
         HWND ocr_title = content(
             kSettingsPageDocuments,
             L"STATIC",
             L"Распознавание текста (OCR)",
             0,
             16,
-            386,
+            454,
             300,
             26);
         SendMessageW(
@@ -8127,7 +8356,7 @@ LRESULT CALLBACK settings_proc_impl(
             nullptr,
             CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
             16,
-            418,
+            486,
             260,
             160,
             kSettingsOcrEngine);
@@ -8138,7 +8367,7 @@ LRESULT CALLBACK settings_proc_impl(
             L"«Автоматически»: PaddleOCR (точнее на фото и сканах), иначе Tesseract. PaddleOCR работает при наличии моделей PP-OCR.",
             0,
             16,
-            450,
+            518,
             470,
             54);
         content(
@@ -8147,7 +8376,7 @@ LRESULT CALLBACK settings_proc_impl(
             L"Качество PP-OCR:",
             0,
             290,
-            392,
+            460,
             200,
             22);
         g_settings_ocr_quality = content(
@@ -8156,7 +8385,7 @@ LRESULT CALLBACK settings_proc_impl(
             nullptr,
             CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
             290,
-            418,
+            486,
             220,
             160,
             kSettingsOcrQuality);
@@ -8169,7 +8398,7 @@ LRESULT CALLBACK settings_proc_impl(
             L"Только OCR всегда (распознавать область экрана без перевода)",
             BS_AUTOCHECKBOX | WS_TABSTOP,
             16,
-            516,
+            584,
             470,
             24,
             kSettingsOcrOnly);
@@ -9518,6 +9747,15 @@ LRESULT CALLBACK window_proc(
             }
             return 0;
         }
+        if (g_excel_action_message != 0 &&
+            message == g_excel_action_message) {
+            const int action = static_cast<int>(w_param);
+            const HWND excel_window = reinterpret_cast<HWND>(l_param);
+            if (action >= 1 && action <= 6) {
+                start_excel_translation(window, {}, action, excel_window);
+            }
+            return 0;
+        }
         if (message == WM_ACTIVATE) {
             apply_dark_title_bar(window);
         }
@@ -9974,6 +10212,17 @@ if (message == WM_COMMAND && LOWORD(w_param) == kTrayCheckUpdate) {
             std::unique_ptr<StatusPayload> payload(
                 reinterpret_cast<StatusPayload*>(l_param));
             set_status(payload->text);
+            if (payload->preview && !payload->failed) {
+                show_result_popup(
+                    window,
+                    payload->preview_text,
+                    payload->source_code,
+                    payload->target_code,
+                    /*original_only=*/false,
+                    /*allow_actions=*/false,
+                    &payload->preview_source);
+                return 0;
+            }
             show_tray_balloon(
                 L"TLing — Excel",
                 payload->text,
@@ -10594,14 +10843,56 @@ int WINAPI wWinMain(
                 offline_translator::default_data_root().wstring()));
     }
 
+    // Сообщение от TLingExcel.xll: действие из контекстного меню Excel.
+    g_excel_action_message = RegisterWindowMessageW(kExcelActionMessageName);
+    int cli_excel_action = 0;
+    HWND cli_excel_hwnd = nullptr;
+    {
+        int argument_count = 0;
+        LPWSTR* arguments =
+            CommandLineToArgvW(GetCommandLineW(), &argument_count);
+        if (arguments != nullptr) {
+            constexpr std::wstring_view action_prefix = L"--excel-action=";
+            constexpr std::wstring_view hwnd_prefix = L"--excel-hwnd=";
+            for (int index = 1; index < argument_count; ++index) {
+                const std::wstring_view argument(arguments[index]);
+                if (argument.rfind(action_prefix, 0) == 0) {
+                    cli_excel_action = _wtoi(
+                        std::wstring(argument.substr(action_prefix.size()))
+                            .c_str());
+                } else if (argument.rfind(hwnd_prefix, 0) == 0) {
+                    const unsigned long long value = _wcstoui64(
+                        std::wstring(argument.substr(hwnd_prefix.size()))
+                            .c_str(),
+                        nullptr,
+                        10);
+                    cli_excel_hwnd = reinterpret_cast<HWND>(
+                        static_cast<uintptr_t>(value));
+                }
+            }
+            LocalFree(arguments);
+        }
+        if (cli_excel_action < 1 || cli_excel_action > 6) {
+            cli_excel_action = 0;
+        }
+        if (cli_excel_hwnd && !IsWindow(cli_excel_hwnd)) {
+            cli_excel_hwnd = nullptr;
+        }
+        if (cli_excel_action && !g_smoke_mode) {
+            g_start_minimized = true;
+        }
+    }
+
     // Один экземпляр на пользователя: старый процесс из другой папки
     // (автозапуск/трей) иначе продолжает перехватывать жесты и показывать
     // своё окно результата со старыми ошибками.
     HANDLE single_instance = nullptr;
+    // Действие из меню Excel запускается из XLL и не должно блокироваться
+    // другим экземпляром TLing (например, старой версии).
     const bool cli_translate =
         command_has_flag(command_line, L"--translate-document") ||
         command_has_flag(GetCommandLineW(), L"--translate-document");
-    if (!g_smoke_mode && !cli_translate) {
+    if (!g_smoke_mode && !cli_translate && cli_excel_action == 0) {
         single_instance = CreateMutexW(
             nullptr,
             TRUE,
@@ -10612,8 +10903,16 @@ int WINAPI wWinMain(
                 "уже запущен другой экземпляр — показываю его окно и выходим");
             if (HWND existing = FindWindowW(
                     L"TLingWindow", nullptr)) {
-                ShowWindow(existing, SW_RESTORE);
-                SetForegroundWindow(existing);
+                if (cli_excel_action && g_excel_action_message) {
+                    PostMessageW(
+                        existing,
+                        g_excel_action_message,
+                        static_cast<WPARAM>(cli_excel_action),
+                        reinterpret_cast<LPARAM>(cli_excel_hwnd));
+                } else {
+                    ShowWindow(existing, SW_RESTORE);
+                    SetForegroundWindow(existing);
+                }
             }
             CloseHandle(single_instance);
             return 0;
@@ -11059,6 +11358,7 @@ int WINAPI wWinMain(
         return run_package_smoke_loop(window);
     }
     add_tray_icon(window);
+    apply_excel_addin_registration(settings);
     g_app_start_tick = GetTickCount64();
     g_last_poll_tick = g_app_start_tick;
     offline_translator::app_log_info(
@@ -11086,6 +11386,10 @@ int WINAPI wWinMain(
     // загрузится и включится запасной вариант «Aa»).
     if (g_runtime && g_runtime->settings.image_float_button) {
         show_float_button(true, false);
+    }
+    if (cli_excel_action) {
+        start_excel_translation(
+            window, {}, cli_excel_action, cli_excel_hwnd);
     }
 
     MSG message{};

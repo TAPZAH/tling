@@ -142,6 +142,62 @@ begin
 #endif
 end;
 
+procedure RegisterExcelAddin;
+var
+  I: Integer;
+  Name, Value, TargetValue: String;
+begin
+  TargetValue := '/R "' + ExpandConstant('{app}\TLingExcel.xll') + '"';
+  for I := 0 to 99 do
+  begin
+    if I = 0 then
+      Name := 'OPEN'
+    else
+      Name := 'OPEN' + IntToStr(I);
+    if RegQueryStringValue(HKCU,
+         'Software\Microsoft\Office\16.0\Excel\Options', Name, Value) and
+       (Pos('tlingexcel.xll', LowerCase(Value)) > 0) then
+    begin
+      RegWriteStringValue(HKCU,
+        'Software\Microsoft\Office\16.0\Excel\Options', Name, TargetValue);
+      Exit;
+    end;
+  end;
+  for I := 0 to 99 do
+  begin
+    if I = 0 then
+      Name := 'OPEN'
+    else
+      Name := 'OPEN' + IntToStr(I);
+    if not RegQueryStringValue(HKCU,
+         'Software\Microsoft\Office\16.0\Excel\Options', Name, Value) then
+    begin
+      RegWriteStringValue(HKCU,
+        'Software\Microsoft\Office\16.0\Excel\Options', Name, TargetValue);
+      Exit;
+    end;
+  end;
+end;
+
+procedure UnregisterExcelAddin;
+var
+  I: Integer;
+  Name, Value: String;
+begin
+  for I := 0 to 99 do
+  begin
+    if I = 0 then
+      Name := 'OPEN'
+    else
+      Name := 'OPEN' + IntToStr(I);
+    if RegQueryStringValue(HKCU,
+         'Software\Microsoft\Office\16.0\Excel\Options', Name, Value) and
+       (Pos('tlingexcel.xll', LowerCase(Value)) > 0) then
+      RegDeleteValue(HKCU,
+        'Software\Microsoft\Office\16.0\Excel\Options', Name);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   DataDir, AppSettings, ProfileSettings: String;
@@ -159,6 +215,9 @@ begin
   { Перенос settings.json из профиля, если в data его ещё нет. }
   if FileExists(ProfileSettings) and (not FileExists(AppSettings)) then
     CopyFile(ProfileSettings, AppSettings, False);
+  { Пункт TLing в контекстном меню Excel (HKCU, без прав администратора). }
+  if FileExists(ExpandConstant('{app}\TLingExcel.xll')) then
+    RegisterExcelAddin;
 #ifdef RESET_USER_STATE
   { Тестовая сборка: убираем прежние настройки и старую автозагрузку,
     чтобы исключить влияние старых версий. }
@@ -188,6 +247,7 @@ var
 begin
   if CurUninstallStep <> usUninstall then
     Exit;
+  UnregisterExcelAddin;
   AppDir := ExpandConstant('{app}');
   if RegQueryStringValue(
        HKCU,
