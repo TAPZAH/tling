@@ -11,7 +11,7 @@
 ; %USERPROFILE%\.local\share\offline-translator не трогается.
 
 #define AppName "TLing"
-#define AppVersion "1.0-rc1"
+#define AppVersion "1.0-rc2"
 #define AppPublisher "TAP3AH"
 #define AppExeName "TLing.exe"
 

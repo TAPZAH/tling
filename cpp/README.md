@@ -287,7 +287,7 @@ lzma2/max). Компилятор: `ISCC.exe`
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\cpp\TLing.iss
 ```
 
-Выход: `cpp/installer-output/tling-1.0-rc1-setup.exe`.
+Выход: `cpp/installer-output/tling-1.0-rc2-setup.exe`.
 Установщик и приложение регистрируют `TLingExcel.xll` в
 `HKCU\Software\Microsoft\Office\16.0\Excel\Options` (значение `OPEN`/`OPENn`,
 без прав администратора) и COM-надстройку `TLingWord.dll` в

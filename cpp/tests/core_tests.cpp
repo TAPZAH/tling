@@ -2054,6 +2054,9 @@ int main() {
             version_is_newer("1.0-rc1", "0.1009-beta"),
             "1.0-rc1 новее 0.1009-beta");
         require(
+            version_is_newer("v1.0-rc2", "1.0-rc1"),
+            "1.0-rc2 новее 1.0-rc1");
+        require(
             !version_is_newer("1.0-beta", "1.0-rc1"),
             "1.0-beta не новее 1.0-rc1");
         require(
