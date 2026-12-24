@@ -23,9 +23,11 @@
 #include "offline_translator/selection.hpp"
 #include "offline_translator/translation_application.hpp"
 #include "offline_translator/window_policy.hpp"
+#include "offline_translator/word_addin_registry.hpp"
 
 #include "screen_ocr.hpp"
 #include "excel_com.hpp"
+#include "word_com.hpp"
 #include "image_file.hpp"
 #include "image_render.hpp"
 #include "pdf_file.hpp"
@@ -84,8 +86,11 @@ constexpr UINT kUpdateInstallDoneMessage = WM_APP + 22;
 constexpr UINT kStartupUpdateCheckDoneMessage = WM_APP + 23;
 constexpr UINT kExcelResultMessage = WM_APP + 25;
 constexpr UINT kImageResultMessage = WM_APP + 26;
+constexpr UINT kWordResultMessage = WM_APP + 27;
 constexpr wchar_t kExcelActionMessageName[] = L"TLing.ExcelContextAction";
+constexpr wchar_t kWordActionMessageName[] = L"TLing.WordContextAction";
 UINT g_excel_action_message = 0;
+UINT g_word_action_message = 0;
 constexpr UINT kSelectionPollTimer = 1;
 constexpr UINT kSelectionButtonHideTimer = 2;
 constexpr UINT kStartupUpdateTimer = 3;
@@ -136,6 +141,7 @@ constexpr int kSettingsExcelEnabled = 1232;
 constexpr int kSettingsExcelHotkey = 1233;
 constexpr int kSettingsExcelMethod = 1234;
 constexpr int kSettingsExcelContextMenu = 1242;
+constexpr int kSettingsWordContextMenu = 1243;
 constexpr int kSettingsOcrEngine = 1236;
 constexpr int kSettingsOcrOnly = 1237;
 constexpr int kSettingsFloatButton = 1238;
@@ -233,6 +239,7 @@ HWND g_settings_excel_enabled = nullptr;
 HWND g_settings_excel_hotkey = nullptr;
 HWND g_settings_excel_method = nullptr;
 HWND g_settings_excel_context_menu = nullptr;
+HWND g_settings_word_context_menu = nullptr;
 HWND g_settings_ocr_engine = nullptr;
 HWND g_settings_ocr_quality = nullptr;
 HWND g_settings_ocr_only = nullptr;
@@ -346,6 +353,7 @@ struct GuiRuntime {
     std::atomic<bool> packages_busy{false};
     std::atomic<bool> selection_busy{false};
     std::atomic<bool> excel_busy{false};
+    std::atomic<bool> word_busy{false};
     std::atomic<bool> image_busy{false};
     HWND main_window{nullptr};
     HWND packages_window{nullptr};
@@ -4378,50 +4386,60 @@ bool register_excel_hotkey(HWND window, const std::string& spec) {
                parsed->vk) != FALSE;
 }
 
-bool excel_is_foreground() {
+bool office_is_foreground(const wchar_t* main_class) {
     const HWND foreground = GetForegroundWindow();
     if (!foreground) {
         return false;
     }
     wchar_t class_name[64]{};
     if (GetClassNameW(foreground, class_name, 64) &&
-        _wcsicmp(class_name, L"EXCEL7") == 0) {
+        _wcsicmp(class_name, main_class) == 0) {
         return true;
     }
     const HWND root = GetAncestor(foreground, GA_ROOT);
     return root && GetClassNameW(root, class_name, 64) &&
-        _wcsicmp(class_name, L"XLMAIN") == 0;
+        _wcsicmp(class_name, main_class) == 0;
 }
 
-// Возврат фокуса окну Excel: пункт меню трея забирает активность себе,
+bool excel_is_foreground() {
+    return office_is_foreground(L"XLMAIN");
+}
+
+// Возврат фокуса окну Excel/Word: пункт меню трея забирает активность себе,
 // а режим «Буфер обмена» шлёт Ctrl+C/Ctrl+V именно в активное окно.
-bool activate_excel_window(HWND preferred = nullptr) {
-    if (excel_is_foreground()) {
+bool activate_office_window(HWND preferred, const wchar_t* main_class) {
+    if (office_is_foreground(main_class)) {
         return true;
     }
     HWND target = nullptr;
     if (preferred && IsWindow(preferred)) {
         wchar_t class_name[64]{};
         if (GetClassNameW(preferred, class_name, 64) &&
-            _wcsicmp(class_name, L"XLMAIN") == 0) {
+            _wcsicmp(class_name, main_class) == 0) {
             target = preferred;
         }
     }
     if (!target) {
+        struct Search {
+            const wchar_t* main_class;
+            HWND target;
+        } search{main_class, nullptr};
         EnumWindows(
             [](HWND hwnd, LPARAM param) -> BOOL {
+                auto* state = reinterpret_cast<Search*>(param);
                 if (!IsWindowVisible(hwnd)) {
                     return TRUE;
                 }
                 wchar_t class_name[64]{};
                 if (!GetClassNameW(hwnd, class_name, 64) ||
-                    _wcsicmp(class_name, L"XLMAIN") != 0) {
+                    _wcsicmp(class_name, state->main_class) != 0) {
                     return TRUE;
                 }
-                *reinterpret_cast<HWND*>(param) = hwnd;
+                state->target = hwnd;
                 return FALSE;
             },
-            reinterpret_cast<LPARAM>(&target));
+            reinterpret_cast<LPARAM>(&search));
+        target = search.target;
     }
     if (!target) {
         return false;
@@ -4444,12 +4462,16 @@ bool activate_excel_window(HWND preferred = nullptr) {
         AttachThreadInput(current_thread, previous_thread, FALSE);
     }
     for (int attempt = 0; attempt < 10; ++attempt) {
-        if (excel_is_foreground()) {
+        if (office_is_foreground(main_class)) {
             return true;
         }
         Sleep(50);
     }
-    return excel_is_foreground();
+    return office_is_foreground(main_class);
+}
+
+bool activate_excel_window(HWND preferred = nullptr) {
+    return activate_office_window(preferred, L"XLMAIN");
 }
 
 // Хоткей мог быть нажат с зажатыми модификаторами: не шлём Ctrl+C/V, пока
@@ -4552,6 +4574,7 @@ struct ExcelJobConfig {
     // 1..3 — диапазон ячеек, 4..6 — текст в режиме правки/строке формул.
     int context_action{0};
     HWND excel_hwnd{nullptr};
+    HWND word_hwnd{nullptr};
 };
 
 struct ExcelPreviewOutput {
@@ -5027,6 +5050,112 @@ void start_excel_translation(
     }).detach();
 }
 
+bool run_word_job(
+    const ExcelJobConfig& config,
+    const std::shared_ptr<GuiRuntime>& runtime,
+    std::wstring* message,
+    int action,
+    ExcelPreviewOutput* preview) {
+    tling_word::WordSession session;
+    std::wstring error;
+    if (!session.attach(config.word_hwnd, &error)) {
+        *message = L"Не удалось подключиться к Word (" + error + L")";
+        return false;
+    }
+    std::wstring raw;
+    if (!session.read_selection(&raw, &error)) {
+        *message = L"Не удалось прочитать выделение Word";
+        return false;
+    }
+    raw = trim_trailing_whitespace(std::move(raw));
+    if (raw.empty()) {
+        *message = L"Не удалось прочитать выделение Word";
+        return false;
+    }
+    if (preview) {
+        const auto direction = excel_direction(config, raw);
+        preview->source_code = direction.first;
+        preview->target_code = direction.second;
+    }
+    std::vector<std::wstring> inputs{raw};
+    std::vector<std::wstring> outputs;
+    if (!translate_text_batch(config, runtime, inputs, &outputs, message)) {
+        return false;
+    }
+    if (action == 1) {
+        if (preview) {
+            preview->text = outputs[0];
+            preview->source_text = raw;
+        }
+        *message = L"Перевод готов";
+        return true;
+    }
+    std::wstring result;
+    if (action == 2) {
+        result = raw + config.separator + outputs[0];
+    } else {
+        result = outputs[0];
+    }
+    if (!session.replace_selection(result, &error)) {
+        *message = L"Не удалось записать текст в Word (" + error + L")";
+        return false;
+    }
+    *message = action == 2
+        ? L"Текст дополнен переводом"
+        : L"Текст заменён переводом";
+    return true;
+}
+
+void start_word_translation(
+    HWND main_window,
+    int action,
+    HWND word_hwnd = nullptr) {
+    if (!g_runtime) {
+        return;
+    }
+    if (g_runtime->word_busy.exchange(true)) {
+        offline_translator::app_log_warn(
+            "word: перевод пропущен, уже выполняется " + runtime_flags());
+        return;
+    }
+    ExcelJobConfig config = capture_job_config();
+    config.word_hwnd = word_hwnd;
+    auto runtime = g_runtime;
+    const bool preview_action = action == 1;
+    offline_translator::app_log_info(
+        "word: старт действие=" + std::to_string(action) + " " +
+        runtime_flags());
+    set_status(L"Перевожу текст Word…");
+    std::thread([main_window, config, runtime, action, preview_action]() {
+        auto* payload = new StatusPayload();
+        std::wstring message;
+        ExcelPreviewOutput preview_output;
+        const bool success = run_word_job(
+            config, runtime, &message, action, &preview_output);
+        offline_translator::app_log_info(
+            "word: итог " + std::string(success ? "ok" : "fail") + " " +
+            to_utf8(message));
+        runtime->word_busy = false;
+        payload->failed = !success;
+        payload->text = message;
+        if (preview_action && success) {
+            payload->preview = true;
+            payload->preview_text = preview_output.text;
+            payload->preview_source = preview_output.source_text;
+            payload->source_code = preview_output.source_code;
+            payload->target_code = preview_output.target_code;
+        }
+        if (runtime->closing || !IsWindow(main_window) ||
+            !PostMessageW(
+                main_window,
+                kWordResultMessage,
+                0,
+                reinterpret_cast<LPARAM>(payload))) {
+            delete payload;
+        }
+    }).detach();
+}
+
 void apply_excel_addin_registration(
     const offline_translator::AppSettings& settings) {
     if (g_smoke_mode) {
@@ -5056,6 +5185,37 @@ void apply_excel_addin_registration(
     }
     offline_translator::app_log_info(
         "excel: TLingExcel.xll зарегистрирован: " + to_utf8(xll.wstring()));
+}
+
+void apply_word_addin_registration(
+    const offline_translator::AppSettings& settings) {
+    if (g_smoke_mode) {
+        return;
+    }
+    const std::filesystem::path dll =
+        executable_path().parent_path() / L"TLingWord.dll";
+    if (!settings.word_context_menu) {
+        offline_translator::unregister_word_addin(dll);
+        offline_translator::app_log_info(
+            "word: пункт контекстного меню отключён");
+        return;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(dll, ec)) {
+        offline_translator::app_log_warn(
+            "word: не найден TLingWord.dll рядом с TLing.exe (" +
+            to_utf8(dll.wstring()) + ")");
+        return;
+    }
+    std::wstring error;
+    if (!offline_translator::register_word_addin(dll, &error)) {
+        offline_translator::app_log_warn(
+            "word: не удалось зарегистрировать TLingWord.dll: " +
+            to_utf8(error));
+        return;
+    }
+    offline_translator::app_log_info(
+        "word: TLingWord.dll зарегистрирован: " + to_utf8(dll.wstring()));
 }
 
 // Выбор файла изображения и пути сохранения результата.
@@ -7433,6 +7593,7 @@ void reset_settings_to_defaults(HWND settings_window, bool remove_packs) {
     } catch (const std::exception&) {
     }
     apply_excel_addin_registration(defaults);
+    apply_word_addin_registration(defaults);
     if (remove_packs) {
         const auto root = offline_translator::default_data_root();
         const wchar_t* pack_dirs[] = {L"marian-models", L"nllb-200",
@@ -7539,6 +7700,14 @@ void apply_settings_dialog(HWND settings_window) {
                 0,
                 0) == BST_CHECKED;
     }
+    if (g_settings_word_context_menu) {
+        settings.word_context_menu =
+            SendMessageW(
+                g_settings_word_context_menu,
+                BM_GETCHECK,
+                0,
+                0) == BST_CHECKED;
+    }
     if (g_settings_ocr_engine) {
         settings.ocr_engine = ocr_engine_from_combo(g_settings_ocr_engine);
     }
@@ -7622,6 +7791,7 @@ void apply_settings_dialog(HWND settings_window) {
         if (!g_smoke_mode) {
             offline_translator::save_settings(settings);
             apply_excel_addin_registration(settings);
+            apply_word_addin_registration(settings);
             const bool autostart =
                 SendMessageW(g_settings_autostart, BM_GETCHECK, 0, 0) ==
                 BST_CHECKED;
@@ -7694,6 +7864,7 @@ void close_settings_window() {
     g_settings_excel_hotkey = nullptr;
     g_settings_excel_method = nullptr;
     g_settings_excel_context_menu = nullptr;
+    g_settings_word_context_menu = nullptr;
     g_settings_ocr_engine = nullptr;
     g_settings_ocr_quality = nullptr;
     g_settings_ocr_only = nullptr;
@@ -8336,13 +8507,37 @@ LRESULT CALLBACK settings_proc_impl(
             404,
             470,
             40);
+        g_settings_word_context_menu = content(
+            kSettingsPageDocuments,
+            L"BUTTON",
+            L"Пункт TLing в контекстном меню Word",
+            BS_AUTOCHECKBOX | WS_TABSTOP,
+            16,
+            452,
+            470,
+            24,
+            kSettingsWordContextMenu);
+        SendMessageW(
+            g_settings_word_context_menu,
+            BM_SETCHECK,
+            settings.word_context_menu ? BST_CHECKED : BST_UNCHECKED,
+            0);
+        content(
+            kSettingsPageDocuments,
+            L"STATIC",
+            L"Подменю TLing в правой кнопке Word: перевести, добавить или заменить. Изменения вступят в силу после перезапуска Word.",
+            0,
+            16,
+            478,
+            470,
+            40);
         HWND ocr_title = content(
             kSettingsPageDocuments,
             L"STATIC",
             L"Распознавание текста (OCR)",
             0,
             16,
-            454,
+            550,
             300,
             26);
         SendMessageW(
@@ -8356,7 +8551,7 @@ LRESULT CALLBACK settings_proc_impl(
             nullptr,
             CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
             16,
-            486,
+            582,
             260,
             160,
             kSettingsOcrEngine);
@@ -8367,7 +8562,7 @@ LRESULT CALLBACK settings_proc_impl(
             L"«Автоматически»: PaddleOCR (точнее на фото и сканах), иначе Tesseract. PaddleOCR работает при наличии моделей PP-OCR.",
             0,
             16,
-            518,
+            614,
             470,
             54);
         content(
@@ -8376,7 +8571,7 @@ LRESULT CALLBACK settings_proc_impl(
             L"Качество PP-OCR:",
             0,
             290,
-            460,
+            556,
             200,
             22);
         g_settings_ocr_quality = content(
@@ -8385,7 +8580,7 @@ LRESULT CALLBACK settings_proc_impl(
             nullptr,
             CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
             290,
-            486,
+            582,
             220,
             160,
             kSettingsOcrQuality);
@@ -8398,7 +8593,7 @@ LRESULT CALLBACK settings_proc_impl(
             L"Только OCR всегда (распознавать область экрана без перевода)",
             BS_AUTOCHECKBOX | WS_TABSTOP,
             16,
-            584,
+            680,
             470,
             24,
             kSettingsOcrOnly);
@@ -9756,6 +9951,15 @@ LRESULT CALLBACK window_proc(
             }
             return 0;
         }
+        if (g_word_action_message != 0 &&
+            message == g_word_action_message) {
+            const int action = static_cast<int>(w_param);
+            const HWND word_window = reinterpret_cast<HWND>(l_param);
+            if (action >= 1 && action <= 3) {
+                start_word_translation(window, action, word_window);
+            }
+            return 0;
+        }
         if (message == WM_ACTIVATE) {
             apply_dark_title_bar(window);
         }
@@ -10225,6 +10429,27 @@ if (message == WM_COMMAND && LOWORD(w_param) == kTrayCheckUpdate) {
             }
             show_tray_balloon(
                 L"TLing — Excel",
+                payload->text,
+                payload->failed);
+            return 0;
+        }
+        if (message == kWordResultMessage) {
+            std::unique_ptr<StatusPayload> payload(
+                reinterpret_cast<StatusPayload*>(l_param));
+            set_status(payload->text);
+            if (payload->preview && !payload->failed) {
+                show_result_popup(
+                    window,
+                    payload->preview_text,
+                    payload->source_code,
+                    payload->target_code,
+                    /*original_only=*/false,
+                    /*allow_actions=*/false,
+                    &payload->preview_source);
+                return 0;
+            }
+            show_tray_balloon(
+                L"TLing — Word",
                 payload->text,
                 payload->failed);
             return 0;
@@ -10843,10 +11068,13 @@ int WINAPI wWinMain(
                 offline_translator::default_data_root().wstring()));
     }
 
-    // Сообщение от TLingExcel.xll: действие из контекстного меню Excel.
+    // Сообщения от надстроек: действия из контекстных меню Excel и Word.
     g_excel_action_message = RegisterWindowMessageW(kExcelActionMessageName);
+    g_word_action_message = RegisterWindowMessageW(kWordActionMessageName);
     int cli_excel_action = 0;
     HWND cli_excel_hwnd = nullptr;
+    int cli_word_action = 0;
+    HWND cli_word_hwnd = nullptr;
     {
         int argument_count = 0;
         LPWSTR* arguments =
@@ -10854,6 +11082,10 @@ int WINAPI wWinMain(
         if (arguments != nullptr) {
             constexpr std::wstring_view action_prefix = L"--excel-action=";
             constexpr std::wstring_view hwnd_prefix = L"--excel-hwnd=";
+            constexpr std::wstring_view word_action_prefix =
+                L"--word-action=";
+            constexpr std::wstring_view word_hwnd_prefix =
+                L"--word-hwnd=";
             for (int index = 1; index < argument_count; ++index) {
                 const std::wstring_view argument(arguments[index]);
                 if (argument.rfind(action_prefix, 0) == 0) {
@@ -10868,6 +11100,19 @@ int WINAPI wWinMain(
                         10);
                     cli_excel_hwnd = reinterpret_cast<HWND>(
                         static_cast<uintptr_t>(value));
+                } else if (argument.rfind(word_action_prefix, 0) == 0) {
+                    cli_word_action = _wtoi(
+                        std::wstring(
+                            argument.substr(word_action_prefix.size()))
+                            .c_str());
+                } else if (argument.rfind(word_hwnd_prefix, 0) == 0) {
+                    const unsigned long long value = _wcstoui64(
+                        std::wstring(argument.substr(word_hwnd_prefix.size()))
+                            .c_str(),
+                        nullptr,
+                        10);
+                    cli_word_hwnd = reinterpret_cast<HWND>(
+                        static_cast<uintptr_t>(value));
                 }
             }
             LocalFree(arguments);
@@ -10878,7 +11123,13 @@ int WINAPI wWinMain(
         if (cli_excel_hwnd && !IsWindow(cli_excel_hwnd)) {
             cli_excel_hwnd = nullptr;
         }
-        if (cli_excel_action && !g_smoke_mode) {
+        if (cli_word_action < 1 || cli_word_action > 3) {
+            cli_word_action = 0;
+        }
+        if (cli_word_hwnd && !IsWindow(cli_word_hwnd)) {
+            cli_word_hwnd = nullptr;
+        }
+        if ((cli_excel_action || cli_word_action) && !g_smoke_mode) {
             g_start_minimized = true;
         }
     }
@@ -10892,7 +11143,8 @@ int WINAPI wWinMain(
     const bool cli_translate =
         command_has_flag(command_line, L"--translate-document") ||
         command_has_flag(GetCommandLineW(), L"--translate-document");
-    if (!g_smoke_mode && !cli_translate && cli_excel_action == 0) {
+    if (!g_smoke_mode && !cli_translate && cli_excel_action == 0 &&
+        cli_word_action == 0) {
         single_instance = CreateMutexW(
             nullptr,
             TRUE,
@@ -11359,6 +11611,7 @@ int WINAPI wWinMain(
     }
     add_tray_icon(window);
     apply_excel_addin_registration(settings);
+    apply_word_addin_registration(settings);
     g_app_start_tick = GetTickCount64();
     g_last_poll_tick = g_app_start_tick;
     offline_translator::app_log_info(
@@ -11390,6 +11643,9 @@ int WINAPI wWinMain(
     if (cli_excel_action) {
         start_excel_translation(
             window, {}, cli_excel_action, cli_excel_hwnd);
+    }
+    if (cli_word_action) {
+        start_word_translation(window, cli_word_action, cli_word_hwnd);
     }
 
     MSG message{};

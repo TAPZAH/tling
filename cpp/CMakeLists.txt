@@ -176,6 +176,7 @@ add_library(offline_translator_core
     src/route_planner.cpp
     src/translation_service.cpp
     src/window_policy.cpp
+    src/word_addin_registry.cpp
     src/zip_archive.cpp
 )
 
@@ -235,6 +236,7 @@ if (ENABLE_CTRANSLATE2)
             app/win32_main.cpp
             app/screen_ocr.cpp
             app/excel_com.cpp
+            app/word_com.cpp
             app/image_file.cpp
             app/pdf_file.cpp
             app/image_render.cpp
@@ -264,6 +266,34 @@ if (ENABLE_CTRANSLATE2)
         )
         if (MSVC)
             target_compile_options(TLingExcel PRIVATE /EHsc /permissive- /utf-8)
+        endif()
+        add_library(TLingWord SHARED
+            word_addin/word_addin.cpp
+        )
+        set_target_properties(TLingWord PROPERTIES
+            PREFIX ""
+            OUTPUT_NAME "TLingWord"
+            SUFFIX ".dll"
+        )
+        target_link_libraries(TLingWord PRIVATE
+            user32
+            ole32
+            oleaut32
+            shell32
+            advapi32
+        )
+        add_custom_command(TARGET TLingWord POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:TLingWord>"
+                "$<TARGET_FILE_DIR:TLing>/TLingWord.dll"
+            COMMENT "Копирование TLingWord.dll рядом с TLing.exe"
+        )
+        if (MSVC)
+            target_compile_options(TLingWord PRIVATE /EHsc /permissive- /utf-8)
+            target_link_options(TLingWord PRIVATE
+                /EXPORT:DllGetClassObject,PRIVATE
+                /EXPORT:DllCanUnloadNow,PRIVATE
+            )
         endif()
     endif()
     target_include_directories(nllb_smoke

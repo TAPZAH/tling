@@ -12,6 +12,7 @@ endif()
 set(_required_files
     TLing.exe
     TLingExcel.xll
+    TLingWord.dll
     ctranslate2.dll
     openblas.dll
     libprotobuf.dll

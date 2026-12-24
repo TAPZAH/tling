@@ -92,6 +92,16 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Dirs]
 Name: "{app}\data"
 
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{7E2B4C1A-5D3F-4A8E-9B61-2F0C8D7A6E45}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\TLingWord.dll"; Flags: uninsdeletekey; Check: WordAddinExists
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{7E2B4C1A-5D3F-4A8E-9B61-2F0C8D7A6E45}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"; Check: WordAddinExists
+Root: HKCU; Subkey: "Software\Classes\TLingWord.Addin"; ValueType: string; ValueName: ""; ValueData: "TLingWord.Addin"; Flags: uninsdeletekey; Check: WordAddinExists
+Root: HKCU; Subkey: "Software\Classes\TLingWord.Addin\CLSID"; ValueType: string; ValueName: ""; ValueData: "{{7E2B4C1A-5D3F-4A8E-9B61-2F0C8D7A6E45}"; Flags: uninsdeletekey; Check: WordAddinExists
+Root: HKCU; Subkey: "Software\Microsoft\Office\Word\Addins\TLingWord.Addin"; ValueType: string; ValueName: "FriendlyName"; ValueData: "TLing Word"; Flags: uninsdeletekey; Check: WordAddinExists
+Root: HKCU; Subkey: "Software\Microsoft\Office\Word\Addins\TLingWord.Addin"; ValueType: string; ValueName: "Description"; ValueData: "TLing - перевод в контекстном меню Word"; Check: WordAddinExists
+Root: HKCU; Subkey: "Software\Microsoft\Office\Word\Addins\TLingWord.Addin"; ValueType: dword; ValueName: "LoadBehavior"; ValueData: "3"; Check: WordAddinExists
+Root: HKCU; Subkey: "Software\Microsoft\Office\Word\Addins\TLingWord.Addin"; ValueType: dword; ValueName: "CommandLineSafe"; ValueData: "0"; Check: WordAddinExists
+
 [Files]
 Source: "{#PortableDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -198,6 +208,20 @@ begin
   end;
 end;
 
+function WordAddinExists: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\TLingWord.dll'));
+end;
+
+procedure UnregisterWordAddin;
+begin
+  RegDeleteKeyIncludingSubkeys(HKCU,
+    'Software\Classes\CLSID\{7E2B4C1A-5D3F-4A8E-9B61-2F0C8D7A6E45}');
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\TLingWord.Addin');
+  RegDeleteKeyIncludingSubkeys(HKCU,
+    'Software\Microsoft\Office\Word\Addins\TLingWord.Addin');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   DataDir, AppSettings, ProfileSettings: String;
@@ -248,6 +272,7 @@ begin
   if CurUninstallStep <> usUninstall then
     Exit;
   UnregisterExcelAddin;
+  UnregisterWordAddin;
   AppDir := ExpandConstant('{app}');
   if RegQueryStringValue(
        HKCU,

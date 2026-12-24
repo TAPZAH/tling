@@ -35,6 +35,7 @@ function Test-RequiredLayout {
     $required = @(
         "TLing.exe",
         "TLingExcel.xll",
+        "TLingWord.dll",
         "ctranslate2.dll",
         "openblas.dll",
         "libprotobuf.dll",

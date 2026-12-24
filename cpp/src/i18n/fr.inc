@@ -1,5 +1,5 @@
 // Французский словарь интерфейса (ключи — русские строки).
-constexpr std::array<Pair, 230> kStringsFr{{
+constexpr std::array<Pair, 236> kStringsFr{{
     {L"Автоматически копировать выделенный текст в буфер обмена", L"Copier automatiquement le texte s\u00e9lectionn\u00e9 dans le presse-papiers"},
     {L"Автор: ", L"Auteur : "},
     {L"Версия: ", L"Version : "},
@@ -229,4 +229,10 @@ constexpr std::array<Pair, 230> kStringsFr{{
     {L"Текст заменён переводом", L"Texte remplac\u00e9 par la traduction"},
     {L"Текст дополнен переводом", L"Texte compl\u00e9t\u00e9 par la traduction"},
     {L"Перевод готов", L"Traduction pr\u00eate"},
+    {L"Пункт TLing в контекстном меню Word", L"Entr\u00e9e TLing dans le menu contextuel de Word"},
+    {L"Подменю TLing в правой кнопке Word: перевести, добавить или заменить. Изменения вступят в силу после перезапуска Word.", L"Sous-menu TLing dans le menu contextuel de Word : traduire, ajouter ou remplacer. Les modifications prennent effet apr\u00e8s le red\u00e9marrage de Word."},
+    {L"Откройте Word и выделите текст", L"Ouvrez Word et s\u00e9lectionnez du texte"},
+    {L"Не удалось прочитать выделение Word", L"Impossible de lire la s\u00e9lection Word"},
+    {L"Word потерял фокус — перевод скопирован в буфер", L"Word a perdu le focus \u2014 traduction copi\u00e9e dans le presse-papiers"},
+    {L"Перевожу текст Word…", L"Traduction du texte Word\u2026"},
 }};

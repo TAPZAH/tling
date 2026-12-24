@@ -226,8 +226,9 @@ Smoke-test NLLB проверяет загрузку NLLB-200 Distilled 600M, Sen
 
 ## Портативная папка и установщик
 
-Скрипт `package_win32.ps1` копирует **только** GUI `TLing.exe`
-и x64-надстройку `TLingExcel.xll` (контекстное меню Excel),
+Скрипт `package_win32.ps1` копирует **только** GUI `TLing.exe`,
+x64-надстройку `TLingExcel.xll` (контекстное меню Excel) и
+COM-надстройку `TLingWord.dll` (контекстное меню Word),
 runtime DLL (CTranslate2/OpenBLAS/oneDNN/protobuf/abseil, `z.dll`/`zstd.dll`
 для распаковки моделей Firefox и `fxbridge.dll` для движка Firefox),
 распространяемые `vcruntime140.dll` / `vcruntime140_1.dll` / `msvcp140.dll` /
@@ -289,8 +290,10 @@ lzma2/max). Компилятор: `ISCC.exe`
 Выход: `cpp/installer-output/tling-1.0-rc1-setup.exe`.
 Установщик и приложение регистрируют `TLingExcel.xll` в
 `HKCU\Software\Microsoft\Office\16.0\Excel\Options` (значение `OPEN`/`OPENn`,
-без прав администратора); деинсталлятор удаляет это значение. Пункт меню
-включается галочкой «Пункт TLing в контекстном меню Excel» в настройках.
+без прав администратора) и COM-надстройку `TLingWord.dll` в
+`HKCU\Software\Classes` и `HKCU\Software\Microsoft\Office\Word\Addins`
+(деинсталлятор удаляет обе записи). Пункты меню включаются галочками
+«Пункт TLing в контекстном меню Excel/Word» в настройках.
 Деинсталлятор C++ удаляет `{app}` и `{app}\data`, но **не**
 `%USERPROFILE%\.local\share\offline-translator`. Автозагрузка Run
 при установке не включается. Если в профиле уже есть `settings.json`,

@@ -1379,10 +1379,14 @@ int main() {
         require(
             missing.excel_context_menu,
             "excel_context_menu по умолчанию включён");
+        require(
+            missing.word_context_menu,
+            "word_context_menu по умолчанию включён");
         loaded.excel_translation = false;
         loaded.excel_hotkey = "Ctrl+Alt+E";
         loaded.excel_write_method = "com";
         loaded.excel_context_menu = false;
+        loaded.word_context_menu = false;
         save_settings(path, loaded);
         {
             const auto excel_roundtrip = load_settings(path);
@@ -1398,6 +1402,9 @@ int main() {
             require(
                 !excel_roundtrip.excel_context_menu,
                 "excel_context_menu сохраняется");
+            require(
+                !excel_roundtrip.word_context_menu,
+                "word_context_menu сохраняется");
         }
         require(
             normalize_excel_write_method("??") == "clipboard",

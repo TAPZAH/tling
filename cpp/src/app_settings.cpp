@@ -268,6 +268,8 @@ AppSettings load_settings(const std::filesystem::path& path) {
             read_string(data, "excel_write_method", "clipboard"));
         settings.excel_context_menu =
             read_bool(data, "excel_context_menu", true);
+        settings.word_context_menu =
+            read_bool(data, "word_context_menu", true);
         settings.image_float_button =
             read_bool(data, "image_float_button", false);
         settings.image_float_button_x =
@@ -338,6 +340,7 @@ void save_settings(
     data["excel_write_method"] =
         normalize_excel_write_method(settings.excel_write_method);
     data["excel_context_menu"] = settings.excel_context_menu;
+    data["word_context_menu"] = settings.word_context_menu;
     data["image_float_button"] = settings.image_float_button;
     data["image_float_button_x"] = settings.image_float_button_x;
     data["image_float_button_y"] = settings.image_float_button_y;

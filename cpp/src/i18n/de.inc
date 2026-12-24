@@ -1,5 +1,5 @@
 // Немецкий словарь интерфейса (ключи — русские строки).
-constexpr std::array<Pair, 230> kStringsDe{{
+constexpr std::array<Pair, 236> kStringsDe{{
     {L"Автоматически копировать выделенный текст в буфер обмена", L"Ausgew\u00e4hlten Text automatisch in die Zwischenablage kopieren"},
     {L"Автор: ", L"Autor: "},
     {L"Версия: ", L"Version: "},
@@ -229,4 +229,10 @@ constexpr std::array<Pair, 230> kStringsDe{{
     {L"Текст заменён переводом", L"Text durch \u00dcbersetzung ersetzt"},
     {L"Текст дополнен переводом", L"Text um \u00dcbersetzung erg\u00e4nzt"},
     {L"Перевод готов", L"\u00dcbersetzung fertig"},
+    {L"Пункт TLing в контекстном меню Word", L"TLing-Eintrag im Word-Kontextmen\u00fc"},
+    {L"Подменю TLing в правой кнопке Word: перевести, добавить или заменить. Изменения вступят в силу после перезапуска Word.", L"TLing-Untermen\u00fc im Word-Rechtsklickmen\u00fc: \u00fcbersetzen, hinzuf\u00fcgen oder ersetzen. \u00c4nderungen werden nach einem Neustart von Word wirksam."},
+    {L"Откройте Word и выделите текст", L"\u00d6ffnen Sie Word und markieren Sie Text"},
+    {L"Не удалось прочитать выделение Word", L"Auswahl in Word konnte nicht gelesen werden"},
+    {L"Word потерял фокус — перевод скопирован в буфер", L"Word hat den Fokus verloren \u2014 \u00dcbersetzung in die Zwischenablage kopiert"},
+    {L"Перевожу текст Word…", L"Word-Text wird \u00fcbersetzt\u2026"},
 }};

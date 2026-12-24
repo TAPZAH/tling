@@ -1,5 +1,5 @@
 // Испанский словарь интерфейса (ключи — русские строки).
-constexpr std::array<Pair, 230> kStringsEs{{
+constexpr std::array<Pair, 236> kStringsEs{{
     {L"Автоматически копировать выделенный текст в буфер обмена", L"Copiar autom\u00e1ticamente el texto seleccionado al portapapeles"},
     {L"Автор: ", L"Autor: "},
     {L"Версия: ", L"Versi\u00f3n: "},
@@ -229,4 +229,10 @@ constexpr std::array<Pair, 230> kStringsEs{{
     {L"Текст заменён переводом", L"Texto reemplazado por la traducci\u00f3n"},
     {L"Текст дополнен переводом", L"Texto ampliado con la traducci\u00f3n"},
     {L"Перевод готов", L"Traducci\u00f3n lista"},
+    {L"Пункт TLing в контекстном меню Word", L"Elemento TLing en el men\u00fa contextual de Word"},
+    {L"Подменю TLing в правой кнопке Word: перевести, добавить или заменить. Изменения вступят в силу после перезапуска Word.", L"Submen\u00fa TLing en el men\u00fa contextual de Word: traducir, a\u00f1adir o reemplazar. Los cambios surten efecto tras reiniciar Word."},
+    {L"Откройте Word и выделите текст", L"Abra Word y seleccione texto"},
+    {L"Не удалось прочитать выделение Word", L"No se pudo leer la selecci\u00f3n de Word"},
+    {L"Word потерял фокус — перевод скопирован в буфер", L"Word perdi\u00f3 el foco: traducci\u00f3n copiada al portapapeles"},
+    {L"Перевожу текст Word…", L"Traduciendo texto de Word\u2026"},
 }};

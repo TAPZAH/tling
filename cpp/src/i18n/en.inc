@@ -1,5 +1,5 @@
 // Английский словарь интерфейса (ключи — русские строки).
-constexpr std::array<Pair, 233> kStringsEn{{
+constexpr std::array<Pair, 239> kStringsEn{{
     {L"Автоматически копировать выделенный текст в буфер обмена", L"Automatically copy the selected text to the clipboard"},
     {L"Автор: ", L"Author: "},
     {L"Версия: ", L"Version: "},
@@ -232,4 +232,10 @@ constexpr std::array<Pair, 233> kStringsEn{{
     {L"Текст заменён переводом", L"Text replaced with the translation"},
     {L"Текст дополнен переводом", L"Text extended with the translation"},
     {L"Перевод готов", L"Translation ready"},
+    {L"Пункт TLing в контекстном меню Word", L"TLing item in the Word context menu"},
+    {L"Подменю TLing в правой кнопке Word: перевести, добавить или заменить. Изменения вступят в силу после перезапуска Word.", L"Adds a TLing submenu to Word's right-click menu: translate, add or replace. Restart Word for changes to take effect."},
+    {L"Откройте Word и выделите текст", L"Open Word and select text"},
+    {L"Не удалось прочитать выделение Word", L"Failed to read the Word selection"},
+    {L"Word потерял фокус — перевод скопирован в буфер", L"Word lost focus — translation copied to the clipboard"},
+    {L"Перевожу текст Word…", L"Translating Word text…"},
 }};

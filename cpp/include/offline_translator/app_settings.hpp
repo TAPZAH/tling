@@ -55,6 +55,8 @@ struct AppSettings {
     std::string excel_write_method{"clipboard"};
     // Пункт TLing в контекстном меню Excel (XLL в HKCU\...\Excel\Options).
     bool excel_context_menu{true};
+    // Пункт TLing в контекстном меню Word (COM-надстройка в HKCU).
+    bool word_context_menu{true};
     // Плавающая кнопка перевода изображений: файл перетаскивается на неё.
     bool image_float_button{false};
     int image_float_button_x{-1};

@@ -300,6 +300,11 @@ try {
         throw "Build TLingExcel.xll first: $xll"
     }
     Copy-RequiredFile $xll $OutputDir
+    $wordDll = Join-Path $releaseDir "TLingWord.dll"
+    if (-not (Test-Path -LiteralPath $wordDll -PathType Leaf)) {
+        throw "Build TLingWord.dll first: $wordDll"
+    }
+    Copy-RequiredFile $wordDll $OutputDir
 
     Copy-RuntimeDll "ctranslate2.dll" $releaseDir $CTranslate2Dir $OutputDir
     Copy-RuntimeDll "openblas.dll" $releaseDir "C:\vcpkg\installed\x64-windows\bin" $OutputDir
