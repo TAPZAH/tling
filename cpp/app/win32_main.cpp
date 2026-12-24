@@ -159,7 +159,6 @@ constexpr int kTrayAutoCopy = 3005;
 constexpr int kTrayTurbo = 3006;
 constexpr int kTrayScreenOcr = 3007;
 constexpr int kTrayImageFile = 3008;
-constexpr int kTrayImageRegion = 3009;
 constexpr int kTrayFloatButton = 3010;
 constexpr int kTrayOcrOnly = 3011;
 constexpr int kTraySettings = 3012;
@@ -2760,8 +2759,6 @@ const wchar_t* tray_menu_label(UINT id) {
             return L"Область экрана…";
         case kTrayImageFile:
             return L"Изображение…";
-        case kTrayImageRegion:
-            return L"Область экрана → Word/Excel…";
         case kTrayExcelCells:
             return L"Excel: перевести ячейки";
         case kTrayFloatButton:
@@ -2922,7 +2919,7 @@ void draw_tray_glyph(HDC dc, const RECT& box, UINT id, COLORREF color) {
         LineTo(dc, x + 10, y + 9);
         LineTo(dc, x + 13, y + 7);
         dot(11, 5);
-    } else if (id == kTrayImageRegion || id == kTrayExcelCells) {
+    } else if (id == kTrayExcelCells) {
         rect16(2, 3, 13, 13);
         line(8, 3, 8, 13);
         line(2, 8, 13, 8);
@@ -3048,7 +3045,6 @@ void show_tray_menu(HWND window) {
     HMENU translate_menu = CreatePopupMenu();
     append_item(translate_menu, kTrayScreenOcr);
     append_item(translate_menu, kTrayImageFile);
-    append_item(translate_menu, kTrayImageRegion);
     append_item(translate_menu, kTrayExcelCells);
     apply_background(translate_menu);
     MENUITEMINFOW translate_item{};
@@ -5562,53 +5558,6 @@ void start_image_file_translation(HWND window) {
         return;
     }
     start_image_path_translation(window, *source);
-}
-
-// Область экрана > файл Word/Excel.
-void start_image_region_translation(HWND window) {
-    if (!g_runtime) {
-        return;
-    }
-    if (g_runtime->image_busy) {
-        set_status(L"Уже перевожу изображение…");
-        return;
-    }
-    const auto ocr_languages = current_ocr_languages();
-    if (!ensure_ocr_languages(window, ocr_languages)) {
-        return;
-    }
-    set_status(L"Выделите область экрана мышью (Esc — отмена)");
-    if (g_status_label) {
-        UpdateWindow(g_status_label);
-    }
-    if (!g_smoke_mode) {
-        KillTimer(window, kSelectionPollTimer);
-    }
-    auto image = offline_translator::select_screen_region_image(2);
-    if (!g_smoke_mode) {
-        SetTimer(window, kSelectionPollTimer, 40, nullptr);
-    }
-    if (!image) {
-        set_status(L"Отменено");
-        return;
-    }
-    const auto output =
-        choose_export_path(
-            window,
-            offline_translator::tr(L"Перевод изображения"),
-            {});
-    if (!output) {
-        return;
-    }
-    ExcelJobConfig config = capture_job_config();
-    config.ocr_languages = ocr_languages;
-    config.output_path = *output;
-    config.output_png =
-        _wcsicmp(output->extension().c_str(), L".png") == 0;
-    config.image = std::move(image->bgra);
-    config.image_width = image->width;
-    config.image_height = image->height;
-    start_document_job(window, std::move(config));
 }
 
 // Плавающая кнопка: перетащите на неё файл изображения.
@@ -9764,10 +9713,6 @@ if (message == WM_COMMAND && LOWORD(w_param) == kTrayCheckUpdate) {
         }
         if (message == WM_COMMAND && LOWORD(w_param) == kTrayImageFile) {
             start_image_file_translation(window);
-            return 0;
-        }
-        if (message == WM_COMMAND && LOWORD(w_param) == kTrayImageRegion) {
-            start_image_region_translation(window);
             return 0;
         }
         if (message == WM_COMMAND && LOWORD(w_param) == kTrayExcelCells) {

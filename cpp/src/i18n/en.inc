@@ -1,5 +1,5 @@
 // Английский словарь интерфейса (ключи — русские строки).
-constexpr std::array<Pair, 228> kStringsEn{{
+constexpr std::array<Pair, 227> kStringsEn{{
     {L"Автоматически копировать выделенный текст в буфер обмена", L"Automatically copy the selected text to the clipboard"},
     {L"Автор: ", L"Author: "},
     {L"Версия: ", L"Version: "},
@@ -215,7 +215,6 @@ constexpr std::array<Pair, 228> kStringsEn{{
     {L"Только OCR", L"OCR only"},
     {L"Настройки…", L"Settings\u2026"},
     {L"Область экрана…", L"Screen area\u2026"},
-    {L"Область экрана → Word/Excel…", L"Screen area \u2192 Word/Excel\u2026"},
     {L"Excel: перевести ячейки", L"Excel: translate cells"},
     {L"Перевод ячеек Excel выключен в настройках", L"Excel cell translation is disabled in settings"},
     {L"Документы", L"Documents"},
