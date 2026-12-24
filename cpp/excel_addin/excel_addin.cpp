@@ -472,7 +472,15 @@ constexpr wchar_t kTextMenuTag[] = L"TLingExcelTextMenu";
 constexpr wchar_t kButtonTag[] = L"TLingExcelButton";
 constexpr wchar_t kActionMessageName[] = L"TLing.ExcelContextAction";
 constexpr UINT_PTR kSetupMenusTimer = 0x544C;
+constexpr UINT kInitialMenuTimerMs = 150;
+constexpr UINT kMaintenanceMenuTimerMs = 1000;
 HWND g_timer_hwnd = nullptr;
+UINT g_timer_interval_ms = 0;
+struct MenuBarCache {
+    long index;
+    bool cell;
+};
+std::vector<MenuBarCache> g_menu_bars;
 
 void add_button(IDispatch* popup, const wchar_t* caption, const wchar_t* on_action) {
     Dispatch controls(get_dispatch_prop(popup, L"Controls"));
@@ -550,6 +558,7 @@ void setup_menus(IDispatch* app) {
     }
     const long count = count_value.lVal;
     VariantClear(&count_value);
+    g_menu_bars.clear();
     for (long index = 1; index <= count; ++index) {
         Dispatch bar(collection_item(bars.get(), index));
         if (!bar) {
@@ -580,40 +589,109 @@ void setup_menus(IDispatch* app) {
             add_button(popup.get(), L"Добавить", L"TLingExcelTextAdd");
             add_button(popup.get(), L"Заменить", L"TLingExcelTextReplace");
         }
+        g_menu_bars.push_back({index, is_cell});
         xll_log(std::string("xll: added menu to ") + to_utf8(name));
     }
+}
+
+bool menus_present(IDispatch* app) {
+    if (!app || g_menu_bars.empty()) {
+        return false;
+    }
+    Dispatch bars(get_dispatch_prop(app, L"CommandBars"));
+    if (!bars) {
+        return false;
+    }
+    for (const MenuBarCache& cached : g_menu_bars) {
+        Dispatch bar(collection_item(bars.get(), cached.index));
+        if (!bar) {
+            return false;
+        }
+        const std::wstring name = bar_name(bar.get());
+        const wchar_t* expected = cached.cell ? L"Cell" : L"Formula Bar";
+        if (_wcsicmp(name.c_str(), expected) != 0) {
+            return false;
+        }
+        Dispatch controls(get_dispatch_prop(bar.get(), L"Controls"));
+        if (!controls) {
+            return false;
+        }
+        VARIANT count_value;
+        if (!get_prop(controls.get(), L"Count", &count_value) ||
+            count_value.vt != VT_I4) {
+            VariantClear(&count_value);
+            return false;
+        }
+        const long control_count = count_value.lVal;
+        VariantClear(&count_value);
+        bool found = false;
+        const wchar_t* tag =
+            cached.cell ? kCellMenuTag : kTextMenuTag;
+        for (long control_index = 1; control_index <= control_count;
+             ++control_index) {
+            Dispatch control(collection_item(controls.get(), control_index));
+            if (!control) {
+                continue;
+            }
+            VARIANT tag_value;
+            if (!get_prop(control.get(), L"Tag", &tag_value)) {
+                continue;
+            }
+            const std::wstring value = variant_text(tag_value);
+            VariantClear(&tag_value);
+            if (value == tag) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool try_setup_menus() {
     const HRESULT cohr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     IDispatch* app = current_excel_application();
-    if (!app) {
-        if (SUCCEEDED(cohr)) {
-            CoUninitialize();
+    bool ready = false;
+    if (app) {
+        if (menus_present(app)) {
+            ready = true;
+        } else {
+            setup_menus(app);
+            ready = menus_present(app);
+            if (ready) {
+                xll_log("xll: menus are ready");
+            }
         }
-        return false;
+        app->Release();
     }
-    setup_menus(app);
-    app->Release();
     if (SUCCEEDED(cohr)) {
         CoUninitialize();
     }
-    return true;
+    return ready;
 }
 
 VOID CALLBACK setup_menus_timer(HWND, UINT, UINT_PTR timer_id, DWORD) {
     if (timer_id != kSetupMenusTimer) {
         return;
     }
-    if (try_setup_menus()) {
-        if (g_timer_hwnd) {
-            KillTimer(g_timer_hwnd, kSetupMenusTimer);
-            g_timer_hwnd = nullptr;
-        }
+    if (try_setup_menus() && g_timer_hwnd &&
+        g_timer_interval_ms != kMaintenanceMenuTimerMs) {
+        // Excel can reset context menus after startup load; keep checking
+        // for the rest of the session and restore the submenu if needed.
+        g_timer_interval_ms = kMaintenanceMenuTimerMs;
+        SetTimer(
+            g_timer_hwnd,
+            kSetupMenusTimer,
+            kMaintenanceMenuTimerMs,
+            setup_menus_timer);
+        xll_log("xll: menu maintenance active");
     }
 }
 
-void schedule_menus_setup() {
+void schedule_menus_setup(UINT interval_ms) {
     if (g_timer_hwnd) {
         return;
     }
@@ -629,14 +707,19 @@ void schedule_menus_setup() {
         xll_log("xll: no window for deferred menu setup");
         return;
     }
-    if (SetTimer(hwnd, kSetupMenusTimer, 150, setup_menus_timer) == 0) {
+    if (SetTimer(hwnd, kSetupMenusTimer, interval_ms, setup_menus_timer) ==
+        0) {
         xll_log(
             "xll: failed to schedule menu setup err=" +
             std::to_string(GetLastError()));
         return;
     }
     g_timer_hwnd = hwnd;
-    xll_log("xll: menu setup deferred until Excel window is ready");
+    g_timer_interval_ms = interval_ms;
+    xll_log(
+        interval_ms == kInitialMenuTimerMs
+            ? "xll: menu setup deferred until Excel window is ready"
+            : "xll: menu maintenance scheduled");
 }
 
 std::wstring quote_arg(const std::wstring& value) {
@@ -838,7 +921,9 @@ extern "C" __declspec(dllexport) int WINAPI xlAutoOpen() {
     // At startup Excel may call xlAutoOpen before the workbook window exists;
     // in that case postpone the menu setup until Excel creates its window.
     if (!try_setup_menus()) {
-        schedule_menus_setup();
+        schedule_menus_setup(kInitialMenuTimerMs);
+    } else {
+        schedule_menus_setup(kMaintenanceMenuTimerMs);
     }
     return 1;
 }
@@ -849,6 +934,8 @@ extern "C" __declspec(dllexport) int WINAPI xlAutoClose() {
         KillTimer(g_timer_hwnd, kSetupMenusTimer);
         g_timer_hwnd = nullptr;
     }
+    g_timer_interval_ms = 0;
+    g_menu_bars.clear();
     const HRESULT cohr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     IDispatch* app = current_excel_application();
     remove_tagged_controls(app);
